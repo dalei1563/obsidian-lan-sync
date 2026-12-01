@@ -13,6 +13,6 @@
 
 Windows 使用 Read-Host；通过管道运行的 macOS 命令从 `/dev/tty` 读取选择，避免误读安装脚本文本。Windows 支持 `-ConnectionAction Keep|Switch|Ask` 与 `-ConfirmSwitch`，Bash 支持 `--connection-action keep|switch|ask` 与 `--confirm-switch`，供明确指定行为的自动化使用；后台生成的命令默认交互确认。
 
-验证：本地 Windows 全套 166 项，150 通过、0 失败、16 环境跳过；火影真实 CouchDB 上 166 项，160 通过、0 失败、6 项 Windows 专属跳过。PowerShell 和 Bash 的安装器测试覆盖取消、配置保留、旧版升级、切换后的全量备份、移除旧基线、关闭自动同步、本地笔记不变以及中文下载执行。未在 macOS 原生目录选择器与 plutil 上做实机验收。
+验证：本地 Windows 全套 167 项，151 通过、0 失败、16 环境跳过；火影真实 CouchDB 上 167 项，161 通过、0 失败、6 项 Windows 专属跳过。PowerShell 和 Bash 的安装器测试覆盖取消、配置保留、旧版升级、切换后的全量备份、移除旧基线、关闭自动同步、本地笔记不变以及中文下载执行。未在 macOS 原生目录选择器与 plutil 上做实机验收。
 
 已部署火影镜像 `lan-note-sync:installer-switch-20261115`。两个安装脚本在线响应与源码一致，网关与数据库健康，现有仓库/设备及文件统计保持一致；另一台用户电脑仍需执行新命令并确认切换。

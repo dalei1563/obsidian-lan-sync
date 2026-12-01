@@ -1,6 +1,6 @@
 # LAN Note Sync 部署与运维
 
-本文适用于现行 LAN 路线。0.6.4 已在隔离 Linux 上通过完整真实 CouchDB 3.5.3 测试（Windows 本机 150 项通过、火影 160 项通过），并完成火影测试部署的 0.6.4 升级；但实际 Rocky Linux / 1Panel、跨机 HTTPS、macOS Obsidian GUI 和生产跨版本升级尚未验收。投入实际使用前请完成[发布前验收清单](RELEASE_CHECKLIST.md)。下面是部署步骤，不代表已在目标环境执行。
+本文适用于现行 LAN 路线。0.6.4 已在隔离 Linux 上通过完整真实 CouchDB 3.5.3 测试（Windows 本机 151 项通过、火影 161 项通过），并完成火影测试部署的 0.6.4 升级；但实际 Rocky Linux / 1Panel、跨机 HTTPS、macOS Obsidian GUI 和生产跨版本升级尚未验收。投入实际使用前请完成[发布前验收清单](RELEASE_CHECKLIST.md)。下面是部署步骤，不代表已在目标环境执行。
 
 1Panel / Rocky Linux 使用预构建镜像时，见 [GHCR 镜像部署指南](ONEPANEL_GHCR.md)。下面为源码构建部署，生产镜像部署不需要在服务器编译。
 
@@ -34,7 +34,15 @@ bash deployment/setup.sh --public-url http://192.168.1.10:27123 --expose-lan
 
 此模式使用 HTTP，客户端首次接入会提示明文传输。正式使用建议部署可信 HTTPS 反向代理，保持网关回环绑定，原样转发服务根路径下所有路由（包括 `/v1/`、`/install/`、`/install.ps1`、`/install.sh` 和 `/admin/`）。代理应允许至少 5 MiB 请求、30 秒处理时间，并保持 Authorization 请求头。TLS 终止在代理上，CouchDB 不向客户端开放。向设备提供可访问的 HTTPS 根地址；管理台经 HTTPS 使用时将 `.env` 的 `SYNC_ADMIN_SECURE_COOKIE` 设为 `true`，更改后重新创建网关。证书、DNS、反向代理及防火墙需按实际环境配置，本项目不自动配置。
 
-**反向代理下的限流**：网关默认按 TCP 来源地址计数，代理后面的所有设备会共用代理的同一个桶。确认只有一个可信代理、且该代理会写入 `X-Forwarded-For` 时，在 `.env` 追加 `SYNC_TRUST_PROXY=true` 并重建网关。此时网关只取该请求头最右侧一跳作为客户端地址；请求头更早的条目可能是客户端自己伪造的，会被忽略。不要在没有反代或多层不受控代理时开启。
+**反向代理下的限流**：网关默认按 TCP 来源地址计数，代理后面的所有设备会共用代理的同一个桶。设置 `SYNC_TRUST_PROXY` 后改为取 `X-Forwarded-For` 最右侧一跳作为客户端地址——代理会把真实的来源追加在末尾，因此客户端自己伪造的前缀不参与计数。
+
+推荐写成代理地址白名单，只有连接确实来自代理时才读取该头：
+
+```ini
+SYNC_TRUST_PROXY=172.18.0.1
+```
+
+也可以写多个，用逗号分隔（例如 `127.0.0.1, 172.18.0.1`）。只有在网关端口不可被客户端直接访问的隔离网络中，才使用 `SYNC_TRUST_PROXY=true` 信任任意对端。修改后需要重建网关容器。没有反向代理时不要设置。
 
 已有 `.env` 时 setup 不会覆盖任何配置，也不会应用新的 PublicUrl/ExposeLan 参数。需要改地址时，编辑其中 `SYNC_PUBLIC_URL`（设备可达的根 HTTP(S) URL，不含子路径）和 `SYNC_LISTEN_ADDRESS`（`127.0.0.1` 或 `0.0.0.0`），然后执行：
 
@@ -120,4 +128,4 @@ docker compose cp sync:/tmp/couch-export-new ./couch-export-new
 
 ## 当前验收范围
 
-当前为 0.6.4 试用路线，同步桌面端完整文件树（Markdown、附件、文件夹、空文件夹），不含移动端和端到端加密。旧版本曾在 Windows、真实 CouchDB 和 WSL 隔离 Docker 的 host-network 环境验证。0.6.4 已在火影隔离 CouchDB 3.5.3 上跑通 160 项测试，并在 Windows Obsidian 1.12.7 隔离 Vault 完成首次同步、整树上传、远端拉取、远端删除、重启恢复与冲突解决；覆盖范围和剩余未验证项见 `docs/RELEASE_CHECKLIST.md`。macOS 实机、目标机默认 bridge 网络、跨机 HTTPS、NAS 权限和长期运行仍需实际验收。
+当前为 0.6.4 试用路线，同步桌面端完整文件树（Markdown、附件、文件夹、空文件夹），不含移动端和端到端加密。旧版本曾在 Windows、真实 CouchDB 和 WSL 隔离 Docker 的 host-network 环境验证。0.6.4 已在火影隔离 CouchDB 3.5.3 上跑通 161 项测试，并在 Windows Obsidian 1.12.7 隔离 Vault 完成首次同步、整树上传、远端拉取、远端删除、重启恢复与冲突解决；覆盖范围和剩余未验证项见 `docs/RELEASE_CHECKLIST.md`。macOS 实机、目标机默认 bridge 网络、跨机 HTTPS、NAS 权限和长期运行仍需实际验收。

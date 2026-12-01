@@ -33,26 +33,42 @@ export function checkRate(limits: Map<string, {count: number; until: number}>, k
   return bucket.count <= (key.endsWith(':pair') ? 10 : 1200);
 }
 const ipPattern = /^(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9a-fA-F:.]{2,45})$/;
+/** `::ffff:127.0.0.1` and `127.0.0.1` must compare as the same peer. */
+const normalizeAddress = (value: string) => value.toLowerCase().replace(/^::ffff:/, '');
+export type TrustProxy = false | true | string[];
 /**
- * The socket address, unless a single trusted proxy is configured. In that case
- * the right-most X-Forwarded-For hop is used: a proxy that appends to the header
+ * Parses SYNC_TRUST_PROXY. Unset/`false` keeps the socket address. `true` trusts
+ * any peer (only for isolated networks). A comma separated list of proxy
+ * addresses trusts the header only when the connection comes from one of them.
+ */
+export function parseTrustProxy(value: string | undefined): TrustProxy {
+  const text = (value ?? '').trim();
+  if (!text || text === 'false') return false;
+  if (text === 'true') return true;
+  const list = text.split(',').map(item => normalizeAddress(item.trim())).filter(Boolean);
+  return list.length ? list : false;
+}
+/**
+ * The socket address, unless a trusted proxy is configured. In that case the
+ * right-most X-Forwarded-For hop is used: a proxy that appends to the header
  * always appends the address it really received the request from, so client
  * supplied entries earlier in the list cannot be used to dodge rate limits.
  */
-export function clientAddress(req: IncomingMessage, trustProxy: boolean): string {
+export function clientAddress(req: IncomingMessage, trustProxy: TrustProxy): string {
   const socket = req.socket.remoteAddress ?? 'unknown';
   if (!trustProxy) return socket;
+  if (Array.isArray(trustProxy) && !trustProxy.includes(normalizeAddress(socket))) return socket;
   const header = req.headers['x-forwarded-for'];
   const raw = Array.isArray(header) ? header[header.length - 1] : header;
   if (typeof raw !== 'string') return socket;
   const hops = raw.split(',');
   const candidate = hops[hops.length - 1].trim();
-  return ipPattern.test(candidate) ? candidate : socket;
+  return ipPattern.test(candidate) ? normalizeAddress(candidate) : socket;
 }
-export function makeServer(store: Backend, tls?: ServerOptions, distribution?: Distribution, adminOptions?: AdminOptions, options?: { trustProxy?: boolean }) {
+export function makeServer(store: Backend, tls?: ServerOptions, distribution?: Distribution, adminOptions?: AdminOptions, options?: { trustProxy?: TrustProxy }) {
   const admin = new AdminController(store, adminOptions);
   const limits = new Map<string, { count: number; until: number }>();
-  const trustProxy = options?.trustProxy === true;
+  const trustProxy: TrustProxy = options?.trustProxy ?? false;
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const ip = clientAddress(req, trustProxy);

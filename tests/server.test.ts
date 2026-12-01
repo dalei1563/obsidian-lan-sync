@@ -6,7 +6,7 @@ import { AddressInfo } from 'node:net';
 import { Store } from '../server/store';
 import { hash, id, validatePath } from '../shared/protocol';
 import { fixture, revision, transport } from './helpers';
-import { checkRate, clientAddress, makeServer } from '../server/http';
+import { checkRate, clientAddress, makeServer, parseTrustProxy } from '../server/http';
 
 test('pairing is single use, expires, is vault-scoped, and can be revoked', async t => {
   const f = await fixture(t);
@@ -118,7 +118,7 @@ test('trusted proxy mode keys rate limits by the client hop and ignores spoofed 
   assert.equal((await attempt('192.0.2.1, 198.51.100.3')).status, 401);
 });
 test('clientAddress only trusts X-Forwarded-For when explicitly enabled and validates the hop', () => {
-  const request = (forwarded?: string | string[]) => ({ socket: { remoteAddress: '10.0.0.5' }, headers: { 'x-forwarded-for': forwarded } }) as unknown as Parameters<typeof clientAddress>[0];
+  const request = (forwarded?: string | string[], remoteAddress = '10.0.0.5') => ({ socket: { remoteAddress }, headers: { 'x-forwarded-for': forwarded } }) as unknown as Parameters<typeof clientAddress>[0];
   assert.equal(clientAddress(request('198.51.100.9'), false), '10.0.0.5');
   assert.equal(clientAddress(request('198.51.100.9'), true), '198.51.100.9');
   assert.equal(clientAddress(request('192.0.2.1, 198.51.100.9'), true), '198.51.100.9');
@@ -127,4 +127,17 @@ test('clientAddress only trusts X-Forwarded-For when explicitly enabled and vali
   assert.equal(clientAddress(request(''), true), '10.0.0.5');
   assert.equal(clientAddress(request('198.51.100.9, "quoted"'), true), '10.0.0.5');
   assert.equal(clientAddress(request(['198.51.100.8', '198.51.100.9']), true), '198.51.100.9');
+  // An allowlist only trusts the header when the peer really is the proxy.
+  assert.equal(clientAddress(request('198.51.100.9', '127.0.0.1'), ['127.0.0.1']), '198.51.100.9');
+  assert.equal(clientAddress(request('198.51.100.9', '::ffff:127.0.0.1'), ['127.0.0.1']), '198.51.100.9');
+  assert.equal(clientAddress(request('198.51.100.9', '10.0.0.5'), ['127.0.0.1']), '10.0.0.5');
+  assert.equal(clientAddress(request('198.51.100.9', '::ffff:10.0.0.5'), true), '198.51.100.9');
+});
+test('SYNC_TRUST_PROXY parsing accepts false, true and a proxy allowlist', () => {
+  assert.equal(parseTrustProxy(undefined), false);
+  assert.equal(parseTrustProxy(''), false);
+  assert.equal(parseTrustProxy('false'), false);
+  assert.equal(parseTrustProxy(' true '), true);
+  assert.deepEqual(parseTrustProxy('127.0.0.1, ::ffff:172.18.0.1'), ['127.0.0.1', '172.18.0.1']);
+  assert.equal(parseTrustProxy(' , '), false);
 });

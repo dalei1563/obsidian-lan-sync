@@ -107,7 +107,7 @@ node dist/server/cli.cjs invite --url http://192.168.1.10:27123
 
 还应转发 `/admin/`、保留 `Authorization` 头，并将管理员生成的连接码设为设备可访问的 HTTPS 根地址；管理台经 HTTPS 使用时设置 `SYNC_ADMIN_SECURE_COOKIE=true`，重建网关后从另一台设备验证证书、登录、安装和双向同步。该跨机 HTTPS 场景尚未在当前分支验收。
 
-网关默认按 TCP 来源地址限流，放在代理后面时所有设备会共用代理的同一个桶（配对 10 次/分、其他接口 1200 次/分）。确认只有这个代理、并且它会写入 `X-Forwarded-For` 时，在 `.env` 加入 `SYNC_TRUST_PROXY=true` 并重建网关；网关只取该头最右侧一跳作为客户端地址，更早的条目可能由客户端伪造而被忽略。没有反代时不要开启。
+网关默认按 TCP 来源地址限流，放在代理后面时所有设备会共用代理的同一个桶（配对 10 次/分、其他接口 1200 次/分）。设置 `SYNC_TRUST_PROXY` 后改用 `X-Forwarded-For` 最右侧一跳；推荐写成代理地址白名单（例如 OpenResty 容器的网关地址 `SYNC_TRUST_PROXY=172.18.0.1`，可逗号分隔多个），这样只有连接确实来自代理时才会读取该头。仅当网关端口无法被客户端直接访问时，才使用 `SYNC_TRUST_PROXY=true` 信任任意对端。修改后需重建网关容器。
 
 **如果 1Panel OpenResty 运行在容器中，代理目标 127.0.0.1 指向 OpenResty 自己。** 应把 sync 和 OpenResty 接入同一个用户定义 Docker 网络，给 sync 设置唯一网络别名（如 `lan-note-sync-gateway`），再代理到 `http://lan-note-sync-gateway:27123`。网络名称需根据服务器实际配置确认，不假定一定叫 `1panel-network`。CouchDB 继续只接入应用内部网络。
 
@@ -148,6 +148,6 @@ docker compose up -d --no-deps sync
 - 生产 Compose 已使用 Docker Compose 2.39.4 完成 config 校验，无源码 build。
 - 镜像配置生成测试通过：固定版本、自动随机密码、重复执行保留原配置、拒绝 latest。
 - 数据盘新增测试覆盖目录布局、空格路径、保留既有配置、拒绝隐式迁移和符号链接、受限权限初始化及正常重跑不重新标记数据目录。实际 SELinux enforcing 仍需在 Rocky Linux 主机验收。
-- 当前版本 0.6.4 本地 npm test：166 项，150 通过、0 失败、16 按环境跳过；火影隔离 CouchDB 3.5.3 上 166 项，160 通过、0 失败、6 项 Windows 专属跳过。包含旧部署升级、管理员登录、多仓库、排除规则、目录树覆盖、安装器切换、版本一致性与代理限流回归。
+- 当前版本 0.6.4 本地 npm test：167 项，151 通过、0 失败、16 按环境跳过；火影隔离 CouchDB 3.5.3 上 167 项，161 通过、0 失败、6 项 Windows 专属跳过。包含旧部署升级、管理员登录、多仓库、排除规则、目录树覆盖、安装器切换、版本一致性与代理限流回归。
 - 真实 WSL ext4 绑定挂载验证通过：受限权限初始化、两个服务 healthy、HTTP 配对/提交、强制重启网关及数据库后原始正文与修订保留。运行使用 host-network 覆盖；默认 bridge 和 Rocky SELinux enforcement 尚未实测。
 - GHCR 双架构构建发布、匿名 manifest 获取、Windows/macOS/Linux CI 已验证；未在用户实际 Rocky Linux / 1Panel 主机部署验收。
