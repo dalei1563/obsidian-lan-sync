@@ -7,6 +7,7 @@ import { assertId, id as newId, PROTOCOL, SyncError, type Cursor, type Revision 
 import { invitationInstructions } from './invitations';
 import { normalizeExclusions } from '../shared/exclusions';
 import { planVaultRestore, restoreFingerprint } from './vault-restore';
+import { VERSION } from '../shared/version';
 
 export interface AdminOptions { password?: string; assetsDir?: string; secureCookie?: boolean; version?: string }
 interface Session { csrf: string; expiresAt: number }
@@ -55,7 +56,7 @@ export class AdminController {
       if (options.password.length < 8 || options.password.length > 256) throw new Error('SYNC_ADMIN_PASSWORD must contain 8–256 characters');
       this.passwordHash = scryptSync(options.password, this.salt, 32);
     }
-    this.version = options.version ?? '0.4.0';
+    this.version = options.version ?? VERSION;
     this.cookieName = 'lns_admin_' + createHash('sha256').update(store.serverId).digest('hex').slice(0, 12);
     for (const [route, file, type] of [['/admin/', 'index.html', 'text/html; charset=utf-8'], ['/admin/app.js', 'app.js', 'text/javascript; charset=utf-8'], ['/admin/styles.css', 'styles.css', 'text/css; charset=utf-8']] as const) {
       const path = options.assetsDir && join(options.assetsDir, file);

@@ -32,12 +32,30 @@ export function checkRate(limits: Map<string, {count: number; until: number}>, k
   bucket.count++; limits.set(key, bucket);
   return bucket.count <= (key.endsWith(':pair') ? 10 : 1200);
 }
-export function makeServer(store: Backend, tls?: ServerOptions, distribution?: Distribution, adminOptions?: AdminOptions) {
+const ipPattern = /^(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9a-fA-F:.]{2,45})$/;
+/**
+ * The socket address, unless a single trusted proxy is configured. In that case
+ * the right-most X-Forwarded-For hop is used: a proxy that appends to the header
+ * always appends the address it really received the request from, so client
+ * supplied entries earlier in the list cannot be used to dodge rate limits.
+ */
+export function clientAddress(req: IncomingMessage, trustProxy: boolean): string {
+  const socket = req.socket.remoteAddress ?? 'unknown';
+  if (!trustProxy) return socket;
+  const header = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(header) ? header[header.length - 1] : header;
+  if (typeof raw !== 'string') return socket;
+  const hops = raw.split(',');
+  const candidate = hops[hops.length - 1].trim();
+  return ipPattern.test(candidate) ? candidate : socket;
+}
+export function makeServer(store: Backend, tls?: ServerOptions, distribution?: Distribution, adminOptions?: AdminOptions, options?: { trustProxy?: boolean }) {
   const admin = new AdminController(store, adminOptions);
   const limits = new Map<string, { count: number; until: number }>();
+  const trustProxy = options?.trustProxy === true;
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {
-      const ip = req.socket.remoteAddress ?? 'unknown';
+      const ip = clientAddress(req, trustProxy);
       const url = new URL(req.url ?? '/', 'http://localhost');
       const now = Date.now();
       const key = ip + (url.pathname === '/v1/pair' ? ':pair' : ':api');

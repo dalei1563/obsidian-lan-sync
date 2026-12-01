@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { AddressInfo } from 'node:net';
 import { Store } from '../server/store';
 import { hash, id, validatePath } from '../shared/protocol';
 import { fixture, revision, transport } from './helpers';
-import { checkRate } from '../server/http';
+import { checkRate, clientAddress, makeServer } from '../server/http';
 
 test('pairing is single use, expires, is vault-scoped, and can be revoked', async t => {
   const f = await fixture(t);
@@ -95,4 +96,35 @@ test('incremental pagination, epoch checks, backup and restoration preserve hist
     assert.equal(restored.snapshot(f.first.vaultId).files[0].heads[0].id, last.id);
     assert.deepEqual(restored.getObject(f.first.vaultId, hash(data)), data);
   } finally { restored.close(); }
+});
+test('trusted proxy mode keys rate limits by the client hop and ignores spoofed prefixes', async t => {
+  const runtime = resolve('.test-runtime'), root = join(runtime, 'proxy-' + id()); mkdirSync(root, { recursive: true });
+  const store = new Store(join(root, 'data'), true), server = makeServer(store, undefined, undefined, undefined, { trustProxy: true });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(async () => {
+    await new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }); store.close();
+    if (!resolve(root).startsWith(runtime + sep)) throw new Error('Unsafe test cleanup target');
+    rmSync(root, { recursive: true, force: true });
+  });
+  const attempt = (forwarded: string) => transport(url + '/v1/pair', 'POST',
+    { 'Content-Type': 'application/json', 'X-Forwarded-For': forwarded },
+    Buffer.from(JSON.stringify({ code: 'a'.repeat(24), deviceName: 'unknown' })));
+  for (let n = 0; n < 10; n++) assert.equal((await attempt('198.51.100.1')).status, 401);
+  assert.equal((await attempt('198.51.100.1')).status, 429);
+  // A different client behind the same proxy keeps its own bucket.
+  assert.equal((await attempt('198.51.100.2')).status, 401);
+  // Client supplied entries are not the trusted right-most hop.
+  assert.equal((await attempt('192.0.2.1, 198.51.100.3')).status, 401);
+});
+test('clientAddress only trusts X-Forwarded-For when explicitly enabled and validates the hop', () => {
+  const request = (forwarded?: string | string[]) => ({ socket: { remoteAddress: '10.0.0.5' }, headers: { 'x-forwarded-for': forwarded } }) as unknown as Parameters<typeof clientAddress>[0];
+  assert.equal(clientAddress(request('198.51.100.9'), false), '10.0.0.5');
+  assert.equal(clientAddress(request('198.51.100.9'), true), '198.51.100.9');
+  assert.equal(clientAddress(request('192.0.2.1, 198.51.100.9'), true), '198.51.100.9');
+  assert.equal(clientAddress(request(undefined), true), '10.0.0.5');
+  assert.equal(clientAddress(request('not-an-address'), true), '10.0.0.5');
+  assert.equal(clientAddress(request(''), true), '10.0.0.5');
+  assert.equal(clientAddress(request('198.51.100.9, "quoted"'), true), '10.0.0.5');
+  assert.equal(clientAddress(request(['198.51.100.8', '198.51.100.9']), true), '198.51.100.9');
 });

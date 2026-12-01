@@ -6,6 +6,7 @@ import { makeServer } from './http';
 import { Distribution } from './distribution';
 import { processLock } from './process-lock';
 import { invitationInstructions } from './invitations';
+import { VERSION } from '../shared/version';
 
 function option(name: string, fallback = ''): string {
   const i = process.argv.indexOf('--' + name);
@@ -36,7 +37,7 @@ async function main() {
         assetsDir: process.env.SYNC_ADMIN_ASSETS_DIR ?? join(__dirname, '..', 'admin'),
         secureCookie: process.env.SYNC_ADMIN_SECURE_COOKIE === 'true',
         version: distribution?.manifest.version,
-      });
+      }, { trustProxy: process.env.SYNC_TRUST_PROXY === 'true' });
       server.on('error', e => { console.error('Server failed:', e.message); void cleanup(); process.exitCode = 1; });
       server.listen(port, host, () => console.log(`LAN Note Sync listening on ${cert ? 'https' : 'http'}://${host}:${port}`));
       const stop = () => { server.close(() => { void cleanup(); process.exitCode = 0; }); server.closeIdleConnections(); };
@@ -72,6 +73,6 @@ async function main() {
     } finally { await store.close(); }
     return;
   }
-  console.log(`LAN Note Sync 0.4 (Node.js 24.15+, CouchDB)\n\nstart   --data ./sync-data --host 127.0.0.1 --port 27123\ninvite  --data ./sync-data --url https://sync.example.com [--name "My Notes"] [--vault existing-id | --new-vault]\npair    --data ./sync-data --name "My Notes" [--vault existing-id]\ndevices --data ./sync-data\nrevoke  --data ./sync-data --device device-id\nbackup  --data ./sync-data --out ./backups/new-directory\n\nUse deployment/setup.ps1 or setup.sh for automatic Docker setup.\nCouchDB: COUCHDB_URL, COUCHDB_USER, COUCHDB_PASSWORD, COUCHDB_DATABASE.\nRepeated invite commands join the same default Vault; --new-vault creates a separate one.\nTLS: SYNC_TLS_CERT and SYNC_TLS_KEY. One gateway replica per database.\nBackup exports CouchDB documents; it is not an automatically restorable data directory.`);
+  console.log(`LAN Note Sync ${VERSION} (Node.js 24.15+, CouchDB)\n\nstart   --data ./sync-data --host 127.0.0.1 --port 27123\ninvite  --data ./sync-data --url https://sync.example.com [--name "My Notes"] [--vault existing-id | --new-vault]\npair    --data ./sync-data --name "My Notes" [--vault existing-id]\ndevices --data ./sync-data\nrevoke  --data ./sync-data --device device-id\nbackup  --data ./sync-data --out ./backups/new-directory\n\nUse deployment/setup.ps1 or setup.sh for automatic Docker setup.\nCouchDB: COUCHDB_URL, COUCHDB_USER, COUCHDB_PASSWORD, COUCHDB_DATABASE.\nRepeated invite commands join the same default Vault; --new-vault creates a separate one.\nTLS: SYNC_TLS_CERT and SYNC_TLS_KEY. One gateway replica per database.\nReverse proxy: set SYNC_TRUST_PROXY=true only when a single trusted proxy overwrites X-Forwarded-For.\nBackup exports CouchDB documents; it is not an automatically restorable data directory.`);
 }
 main().catch(e => { console.error(e.message); process.exitCode = 1; });
