@@ -217,6 +217,11 @@ export class CouchStore implements Backend {
         await this.put({ _id: vaultKey, type: 'vault', name, vaultId: vid, createdAt: Date.now(), excludedPaths: [] });
       }
       await this.vault(vid);
+      // Expired invites are rejected on claim but would otherwise accumulate forever.
+      for (const stale of (await this.prefix('pair:')).filter(pair => pair.expires <= Date.now())) {
+        try { await this.raw('/' + encodeURIComponent(stale._id) + '?rev=' + encodeURIComponent(stale._rev), 'DELETE', undefined, [200, 202, 404]); }
+        catch { /* a failed cleanup must not block a new invite */ }
+      }
       const code = randomBytes(12).toString('hex'), expires = Date.now() + 10 * 60 * 1000;
       await this.put({ _id: 'pair:' + hash(code), type: 'pair', vaultId: vid, deviceId: id(), expires });
       return { code, vaultId: vid, expires };

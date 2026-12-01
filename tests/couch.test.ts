@@ -39,6 +39,24 @@ test('real CouchDB: pairing retries with the same claim are idempotent, other cl
   const foreign = await f.store.pair((await f.store.createPair('Other')).code, 'Other');
   const response = await transport(f.url + `/v1/vaults/${foreign.vaultId}/state`, 'GET', { Authorization: 'Bearer ' + f.first.token }); assert.equal(response.status, 403);
 });
+test('real CouchDB: expired invites are removed when the next invite is generated', real, async t => {
+  const f = await couchFixture(t);
+  const auth = 'Basic ' + Buffer.from(f.options.user + ':' + f.options.password).toString('base64');
+  const docUrl = (key: string) => f.options.url + '/' + f.options.database + '/' + encodeURIComponent(key);
+  const expired = await f.store.createPair('Test', f.first.vaultId);
+  const key = 'pair:' + hash(expired.code);
+  // Expire it without waiting ten minutes for the fixed lifetime.
+  const doc = await (await fetch(docUrl(key), { headers: { Authorization: auth } })).json();
+  await fetch(docUrl(key), { method: 'PUT', headers: { Authorization: auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...doc, expires: 1 }) });
+  await assert.rejects(f.store.pair(expired.code, 'late'), /过期|无效/);
+
+  await f.store.createPair('Test', f.first.vaultId);
+  assert.equal((await fetch(docUrl(key), { headers: { Authorization: auth } })).status, 404, 'expired invite document is removed');
+  // A live invite is never swept by the cleanup.
+  const live = await f.store.createPair('Test', f.first.vaultId);
+  await f.store.createPair('Test', f.first.vaultId);
+  assert.equal((await fetch(docUrl('pair:' + hash(live.code)), { headers: { Authorization: auth } })).status, 200, 'unexpired invite survives');
+});
 test('real CouchDB: two engines round-trip BOM, CRLF and empty attachments using opaque cursors', real, async t => {
   const f = await couchFixture(t), a = client(f.remoteA, f.store.serverId, f.first.deviceId), b = client(f.remoteB, f.store.serverId, f.second.deviceId);
   a.local.set('中文.md', '\ufeff---\r\n标题: 测试\r\n---\r\n[[双链]]\r\n'); a.local.set('empty.md', Buffer.alloc(0));

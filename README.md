@@ -99,8 +99,8 @@ docker compose exec -T sync node dist/server/cli.cjs invite
 
 2026-12-01 对 0.6.5 工作副本的检查：
 
-- **Windows 本机**（Node.js 24.15.0）：`npm run build` 通过；`npm test` 共 **170 项，154 通过、0 失败、16 跳过**。16 项跳过中 15 项是需要真实 CouchDB 的集成用例，1 项是 Windows 无法创建符号链接（`EPERM`）。
-- **火影（Ubuntu）+ 独立 CouchDB 3.5.3**：在隔离的 Docker `node:24.15.0` 容器中运行 `npm run test:couch`，共 **170 项，164 通过、0 失败、6 跳过**（6 项为 Windows 专属）。其中 8 项“real CouchDB”同步用例与 7 项 CouchDB 仓库管理／目录树用例全部实际执行并通过。
+- **Windows 本机**（Node.js 24.15.0）：`npm run build` 通过；`npm test` 共 **171 项，154 通过、0 失败、17 跳过**。16 项跳过中 15 项是需要真实 CouchDB 的集成用例，1 项是 Windows 无法创建符号链接（`EPERM`）。
+- **火影（Ubuntu）+ 独立 CouchDB 3.5.3**：在隔离的 Docker `node:24.15.0` 容器中运行 `npm run test:couch`，共 **171 项，165 通过、0 失败、6 跳过**（6 项为 Windows 专属）。其中 8 项“real CouchDB”同步用例与 7 项 CouchDB 仓库管理／目录树用例全部实际执行并通过。
 - **火影部署升级**：原测试部署的网关从 0.6.2 镜像升级到 0.6.4，`healthy`；升级前后 CouchDB 文档数完全一致（594：`control` 1、`device` 9、`object` 273、`pair` 18、`revision` 288、`vault` 5），设备列表不变；`/v1/health` 返回协议 3；`/admin/` 返回 200；`/install/manifest` 与 `/install/files/*`、`/install/plugin.zip` 均为 0.6.4。
 - **Windows 本机真实 Obsidian 1.12.7 GUI**（隔离 Vault 和独立用户目录）：完成首次同步预览与确认；本地完整文件树（Markdown、PNG 附件、嵌套目录、空目录、BOM + CRLF）上传后远端逐字节一致；第二台“设备”通过协议提交的新文件和删除被正确拉取；重启 Obsidian 后状态恢复为“已同步”；两端并发编辑被识别为“1 项需处理”，在界面选择本地版本后生成双父修订，历史保留全部版本。
 
