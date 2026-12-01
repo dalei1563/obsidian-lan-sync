@@ -1,7 +1,7 @@
 #!/bin/bash
 # Download the verified deployment templates for the versioned GHCR release.
 set -eu
-source_ref=f90dca7334b53291d9fe74c6e378407bdf32dafd
+source_ref=774540b37183ddb1ed55dd280ec621e9c30f8806
 base="https://raw.githubusercontent.com/dalei1563/obsidian-lan-sync/$source_ref"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/lan-note-sync.XXXXXXXX")
 cleanup() { rm -f "$stage/compose.production.yaml" "$stage/deployment/setup-images.sh"; rmdir "$stage/deployment" "$stage" 2>/dev/null || true; }
