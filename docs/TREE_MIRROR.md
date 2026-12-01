@@ -37,3 +37,11 @@
 本地回归：146 项通过，16 项环境相关跳过；新增测试涵盖双向覆盖后重启并同名重建、空文件、连续编辑、首次空仓库后新建、首次本地旧副本保护及显式解决现有冲突。
 
 0.6.2 的真实 CouchDB 隔离补测共 30 项通过，包含新增的同名重建与冲突保护场景。
+
+## 0.6.4：版本一致性与代理限流
+
+2026-12-01：版本号改为单一来源（`shared/version.ts`），并用自动化测试强制 `package.json`、`package-lock.json`、`manifest.json`、`shared/version.ts`、`deployment/setup-images.sh` 与 `deployment/bootstrap-images.sh` 一致；CLI `help` 与管理台版本不再硬编码旧版本号。
+
+新增可选 `SYNC_TRUST_PROXY`。默认仍按 TCP 来源地址限流并忽略 `X-Forwarded-For`；显式开启后只取该请求头最右侧一跳作为客户端地址，客户端伪造的前缀不参与计数，因此反向代理后面的多台设备不再共用一个桶。测试覆盖开启与关闭两种行为、伪造前缀、非法地址与多值请求头。
+
+2026-12-01 验证：Windows 本机 166 项中 150 通过、0 失败、16 跳过；火影隔离 CouchDB 3.5.3 上 166 项中 160 通过、0 失败、6 项 Windows 专属跳过；火影测试部署网关升级到 0.6.4 后 healthy，594 个 CouchDB 文档与设备列表在升级前后完全一致；Windows Obsidian 1.12.7 隔离 Vault 完成首次同步、整树上传、远端拉取、远端删除、重启恢复和冲突解决。详见[发布前验收清单](RELEASE_CHECKLIST.md)。

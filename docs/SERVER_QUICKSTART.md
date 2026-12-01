@@ -1,6 +1,6 @@
 # LAN Note Sync 部署与运维
 
-本文适用于现行 LAN 路线。提交 `1df81c4` 已在隔离 Linux 上通过 11 项真实 CouchDB 3.5.3 测试，但阶段 2 部分故障注入、容量与协议场景仍只在 SQLite／模拟环境测试；实际 Rocky Linux / 1Panel、跨机 HTTPS、macOS Obsidian GUI 和生产跨版本升级尚未验收。投入实际使用前请完成[发布前验收清单](RELEASE_CHECKLIST.md)。下面是部署步骤，不代表已在目标环境执行。
+本文适用于现行 LAN 路线。0.6.4 已在隔离 Linux 上通过完整真实 CouchDB 3.5.3 测试（Windows 本机 150 项通过、火影 160 项通过），并完成火影测试部署的 0.6.4 升级；但实际 Rocky Linux / 1Panel、跨机 HTTPS、macOS Obsidian GUI 和生产跨版本升级尚未验收。投入实际使用前请完成[发布前验收清单](RELEASE_CHECKLIST.md)。下面是部署步骤，不代表已在目标环境执行。
 
 1Panel / Rocky Linux 使用预构建镜像时，见 [GHCR 镜像部署指南](ONEPANEL_GHCR.md)。下面为源码构建部署，生产镜像部署不需要在服务器编译。
 
@@ -33,6 +33,8 @@ bash deployment/setup.sh --public-url http://192.168.1.10:27123 --expose-lan
 ```
 
 此模式使用 HTTP，客户端首次接入会提示明文传输。正式使用建议部署可信 HTTPS 反向代理，保持网关回环绑定，原样转发服务根路径下所有路由（包括 `/v1/`、`/install/`、`/install.ps1`、`/install.sh` 和 `/admin/`）。代理应允许至少 5 MiB 请求、30 秒处理时间，并保持 Authorization 请求头。TLS 终止在代理上，CouchDB 不向客户端开放。向设备提供可访问的 HTTPS 根地址；管理台经 HTTPS 使用时将 `.env` 的 `SYNC_ADMIN_SECURE_COOKIE` 设为 `true`，更改后重新创建网关。证书、DNS、反向代理及防火墙需按实际环境配置，本项目不自动配置。
+
+**反向代理下的限流**：网关默认按 TCP 来源地址计数，代理后面的所有设备会共用代理的同一个桶。确认只有一个可信代理、且该代理会写入 `X-Forwarded-For` 时，在 `.env` 追加 `SYNC_TRUST_PROXY=true` 并重建网关。此时网关只取该请求头最右侧一跳作为客户端地址；请求头更早的条目可能是客户端自己伪造的，会被忽略。不要在没有反代或多层不受控代理时开启。
 
 已有 `.env` 时 setup 不会覆盖任何配置，也不会应用新的 PublicUrl/ExposeLan 参数。需要改地址时，编辑其中 `SYNC_PUBLIC_URL`（设备可达的根 HTTP(S) URL，不含子路径）和 `SYNC_LISTEN_ADDRESS`（`127.0.0.1` 或 `0.0.0.0`），然后执行：
 
@@ -89,7 +91,7 @@ docker compose exec -T sync node dist/server/cli.cjs revoke --device <device-id>
 
 服务端：更新前记录当前镜像或源码版本、Compose 项目名和数据位置，停止服务并对 CouchDB、gateway 数据及 `.env` 做一致备份。源码部署将新源码包解压到新目录并复制原 `.env`，核对项目名仍是 `lan-note-sync-couch` 和原卷映射，再在新目录执行 `docker compose up -d --build --wait`。镜像部署按 [1Panel 指南](ONEPANEL_GHCR.md) 使用已验证的固定版本。不要同时启动两个网关副本连接同一数据库，也不要同时运行两个不同版本的同步插件。更新后检查两个服务健康、协议版本、测试 Vault 的双向同步和历史恢复。
 
-客户端：从 0.4 首次升级至 0.5 时，先关闭 Obsidian，使用后台提供的对应系统安装命令，选择原 Vault；当前安装器不要求追加 `-Upgrade` / `--upgrade`。已绑定时安装器保留原连接与本地状态，并将旧插件目录留在 Vault 配置目录下的 `lan-note-sync-backups`。0.5 以后插件默认从已连接服务下载更新，重启 Obsidian 生效；也可在设置中手动检查。升级前保留独立备份，先在测试 Vault 验证。
+客户端：从 0.4 首次升级至 0.5 时，先关闭 Obsidian，使用后台提供的对应系统安装命令，选择原 Vault；当前安装器不要求追加 `-Upgrade` / `--upgrade`。已绑定时安装器保留原连接与本地状态，并将旧插件目录留在 Vault 配置目录下的 `lan-note-sync-backups`。0.5 以后插件默认从已连接服务下载更新，重启 Obsidian 生效；也可在设置中手动检查。0.6 起同步完整文件树（附件、文件夹、空文件夹）；旧基线只覆盖 Markdown，升级后首次打开会暂停自动同步，要求先选择并预览覆盖方向，确认后才恢复。升级前保留独立备份，先在测试 Vault 验证。
 
 ## 回滚
 
@@ -118,4 +120,4 @@ docker compose cp sync:/tmp/couch-export-new ./couch-export-new
 
 ## 当前验收范围
 
-当前为 0.5 试用路线，仅同步桌面端 Markdown，不含附件和端到端加密。旧版本曾在 Windows、真实 CouchDB 和 WSL 隔离 Docker 的 host-network 环境验证；这些历史记录不能证明当前加固分支通过。当前提交 `1df81c4` 的 11 项真实 CouchDB 测试已在隔离 Linux 通过，覆盖范围和剩余未验证项见 `docs/RELEASE_CHECKLIST.md`；macOS 实机、目标机默认 bridge 网络、跨机 HTTPS、NAS 权限和长期运行仍需实际验收。
+当前为 0.6.4 试用路线，同步桌面端完整文件树（Markdown、附件、文件夹、空文件夹），不含移动端和端到端加密。旧版本曾在 Windows、真实 CouchDB 和 WSL 隔离 Docker 的 host-network 环境验证。0.6.4 已在火影隔离 CouchDB 3.5.3 上跑通 160 项测试，并在 Windows Obsidian 1.12.7 隔离 Vault 完成首次同步、整树上传、远端拉取、远端删除、重启恢复与冲突解决；覆盖范围和剩余未验证项见 `docs/RELEASE_CHECKLIST.md`。macOS 实机、目标机默认 bridge 网络、跨机 HTTPS、NAS 权限和长期运行仍需实际验收。

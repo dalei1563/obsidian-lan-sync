@@ -1,14 +1,14 @@
 # Rocky Linux / 1Panel：使用 GHCR 镜像部署
 
-当前加固分支提交 `1df81c4` 已在隔离 Linux 上通过 11 项真实 CouchDB 测试，未在目标 Rocky Linux / 1Panel 或生产跨版本升级中验证；部分新增故障注入与容量测试仍是 SQLite／模拟覆盖。下列 0.5.0 镜像名是部署配置示例；使用前须核实对应镜像已发布、与所需源码提交匹配且通过验收，不能从本地构建成功推断远端镜像已更新。执行前备份并参考[发布前验收清单](RELEASE_CHECKLIST.md)。
+当前版本 0.6.4 已在隔离 Linux 上通过完整真实 CouchDB 测试（见[验收清单](RELEASE_CHECKLIST.md)），但未在目标 Rocky Linux / 1Panel 或生产跨版本升级中验证；部分故障注入、容量与代理限流场景仍以 SQLite／模拟环境覆盖。下列 0.6.4 镜像名是部署配置示例；使用前须核实对应镜像已发布、与所需源码提交匹配且通过验收，不能从本地构建成功推断远端镜像已更新。执行前备份并参考[发布前验收清单](RELEASE_CHECKLIST.md)。
 
 ## 发布状态
 
 历史记录（2026-11-09）：两个 0.4.2 镜像已发布，支持 linux/amd64 和 linux/arm64；修复首次同步完成后按钮回调引发的界面卡死，包含单密码管理台、多仓库、设备管理和排除规则。源码仓库为 [dalei1563/obsidian-lan-sync](https://github.com/dalei1563/obsidian-lan-sync)。使用说明见[管理台指南](ADMIN_GUIDE.md)。
 
 ```text
-ghcr.io/dalei1563/obsidian-lan-sync:0.5.0
-ghcr.io/dalei1563/obsidian-lan-sync-couchdb:0.5.0
+ghcr.io/dalei1563/obsidian-lan-sync:0.6.4
+ghcr.io/dalei1563/obsidian-lan-sync-couchdb:0.6.4
 ```
 
 发布记录：[0.4.2 GHCR 构建](https://github.com/dalei1563/obsidian-lan-sync/actions/runs/42550829540)；[Windows、macOS 与真实 CouchDB CI](https://github.com/dalei1563/obsidian-lan-sync/actions/runs/42550829471) 均成功。macOS CI 通过不等同于 macOS Obsidian GUI 实机验收。
@@ -18,8 +18,8 @@ ghcr.io/dalei1563/obsidian-lan-sync-couchdb:0.5.0
 主分支修改 package.json 版本号并提交，或发布匹配版本的 Git 标签，可触发 `.github/workflows/publish-images.yml`；也可在 Actions 手动运行。工作流先构建并运行真实 CouchDB 回归测试，然后发布：
 
 ```text
-ghcr.io/dalei1563/obsidian-lan-sync:0.5.0
-ghcr.io/dalei1563/obsidian-lan-sync-couchdb:0.5.0
+ghcr.io/dalei1563/obsidian-lan-sync:0.6.4
+ghcr.io/dalei1563/obsidian-lan-sync-couchdb:0.6.4
 ```
 
 工作流目标平台为 linux/amd64 和 linux/arm64；实际构建成功后才视为已支持。Tag、package.json 与插件 manifest.json 版本必须一致。使用 GitHub Actions 的 GITHUB_TOKEN，权限限定为发布作业的 packages:write；不在仓库或镜像中写入个人 Token。首次发布后检查两个 Package 的可见性，设为 Public 才能让服务器匿名拉取；公开源码仓库不等于镜像自动公开。
@@ -81,7 +81,7 @@ curl -fsSL https://raw.githubusercontent.com/dalei1563/obsidian-lan-sync/main/de
 ```bash
 bash deployment/setup-images.sh \
   --image-prefix ghcr.io/dalei1563/obsidian-lan-sync \
-  --version 0.5.0 \
+  --version 0.6.4 \
   --expose-lan \
   --out /opt/lan-note-sync \
   --prepare-only
@@ -107,13 +107,15 @@ node dist/server/cli.cjs invite --url http://192.168.1.10:27123
 
 还应转发 `/admin/`、保留 `Authorization` 头，并将管理员生成的连接码设为设备可访问的 HTTPS 根地址；管理台经 HTTPS 使用时设置 `SYNC_ADMIN_SECURE_COOKIE=true`，重建网关后从另一台设备验证证书、登录、安装和双向同步。该跨机 HTTPS 场景尚未在当前分支验收。
 
+网关默认按 TCP 来源地址限流，放在代理后面时所有设备会共用代理的同一个桶（配对 10 次/分、其他接口 1200 次/分）。确认只有这个代理、并且它会写入 `X-Forwarded-For` 时，在 `.env` 加入 `SYNC_TRUST_PROXY=true` 并重建网关；网关只取该头最右侧一跳作为客户端地址，更早的条目可能由客户端伪造而被忽略。没有反代时不要开启。
+
 **如果 1Panel OpenResty 运行在容器中，代理目标 127.0.0.1 指向 OpenResty 自己。** 应把 sync 和 OpenResty 接入同一个用户定义 Docker 网络，给 sync 设置唯一网络别名（如 `lan-note-sync-gateway`），再代理到 `http://lan-note-sync-gateway:27123`。网络名称需根据服务器实际配置确认，不假定一定叫 `1panel-network`。CouchDB 继续只接入应用内部网络。
 
 未指定 `--data-dir` 时使用命名卷；指定后使用带 `:Z` 标签的绑定目录。默认不要求关闭 SELinux。可信 LAN 直接访问需要明确开放监听，并由管理员在 1Panel/主机防火墙配置相应端口；正式公网使用 HTTPS 入口。
 
 ## 后续更新
 
-从旧版升级到 0.5.0 时，在备份后使用原部署目录执行以下命令。这里假定使用 `/data/lan-note-sync/deployment`，请按原来的实际目录调整：
+从旧版升级到 0.6.4 时，在备份后使用原部署目录执行以下命令。这里假定使用 `/data/lan-note-sync/deployment`，请按原来的实际目录调整：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dalei1563/obsidian-lan-sync/main/deployment/bootstrap-images.sh | bash -s -- --out /data/lan-note-sync/deployment --upgrade
@@ -139,13 +141,13 @@ docker compose up -d --no-deps sync
 
 回滚时先暂停写入、保存当前数据和故障日志，再在隔离环境检查旧镜像对当前数据及客户端协议的兼容性。若须恢复升级前备份，应成对恢复 CouchDB、gateway 和 `.env` 到隔离位置；备份之后的写入不会自动包含在旧备份中，切回前须单独保存和核对。具体验证及限制见[部署与运维](SERVER_QUICKSTART.md#回滚)。
 
-后端镜像包含对应的 Obsidian 插件、ZIP 和安装脚本。旧版 0.4 客户端首次升级到 0.5 时，关闭 Obsidian 后直接运行后台提供的安装命令，无需追加 upgrade 参数；安装器会保留连接和同步状态。0.5 插件默认自动从已连接的服务下载后续更新，重启 Obsidian 后生效。
+后端镜像包含对应的 Obsidian 插件、ZIP 和安装脚本。旧版 0.4／0.5 客户端首次升级时，关闭 Obsidian 后直接运行后台提供的安装命令，无需追加 upgrade 参数；安装器会保留连接和同步状态。0.5 起插件默认自动从已连接的服务下载后续更新，重启 Obsidian 后生效。0.6 起同步完整文件树（附件、文件夹、空文件夹）；升级后首次打开会暂停自动同步，要求先选择并预览覆盖方向。
 
 ## 当前本地检查
 
 - 生产 Compose 已使用 Docker Compose 2.39.4 完成 config 校验，无源码 build。
 - 镜像配置生成测试通过：固定版本、自动随机密码、重复执行保留原配置、拒绝 latest。
 - 数据盘新增测试覆盖目录布局、空格路径、保留既有配置、拒绝隐式迁移和符号链接、受限权限初始化及正常重跑不重新标记数据目录。实际 SELinux enforcing 仍需在 Rocky Linux 主机验收。
-- 0.4 本地 npm test：74 项，64 通过、10 按环境跳过，无失败；真实 CouchDB CI：70 通过、4 按平台跳过。包含旧部署升级、管理员登录、多仓库和排除规则回归。
+- 当前版本 0.6.4 本地 npm test：166 项，150 通过、0 失败、16 按环境跳过；火影隔离 CouchDB 3.5.3 上 166 项，160 通过、0 失败、6 项 Windows 专属跳过。包含旧部署升级、管理员登录、多仓库、排除规则、目录树覆盖、安装器切换、版本一致性与代理限流回归。
 - 真实 WSL ext4 绑定挂载验证通过：受限权限初始化、两个服务 healthy、HTTP 配对/提交、强制重启网关及数据库后原始正文与修订保留。运行使用 host-network 覆盖；默认 bridge 和 Rocky SELinux enforcement 尚未实测。
 - GHCR 双架构构建发布、匿名 manifest 获取、Windows/macOS/Linux CI 已验证；未在用户实际 Rocky Linux / 1Panel 主机部署验收。
