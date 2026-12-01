@@ -1,7 +1,7 @@
 #!/bin/bash
 # Download the verified deployment templates for the versioned GHCR release.
 set -eu
-source_ref=774540b37183ddb1ed55dd280ec621e9c30f8806
+source_ref=8b237e4ee8917d5dc43108e19a4e376627dfeff4
 base="https://raw.githubusercontent.com/dalei1563/obsidian-lan-sync/$source_ref"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/lan-note-sync.XXXXXXXX")
 cleanup() { rm -f "$stage/compose.production.yaml" "$stage/deployment/setup-images.sh"; rmdir "$stage/deployment" "$stage" 2>/dev/null || true; }
@@ -16,6 +16,6 @@ check_hash() {
   [ "$actual" = "$expected" ] || { printf '%s\n' 'Deployment download integrity check failed.' >&2; exit 1; }
 }
 check_hash "$stage/compose.production.yaml" 1e82fef8aeb567328851175ee102a528b650fc24d6233bf99941b42407e60732
-check_hash "$stage/deployment/setup-images.sh" d94fd4b7e2871cf62f0360b4e48627438adb5ba0b3689ba6d25d2e9a63ff8535
+check_hash "$stage/deployment/setup-images.sh" 82c8c574f91cb34fb8d1f53e7f4372d217f980dddb9a8c4445421536967fa644
 bash "$stage/deployment/setup-images.sh" --image-prefix ghcr.io/dalei1563/obsidian-lan-sync --version 0.6.5 --expose-lan "$@"
 
