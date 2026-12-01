@@ -1,7 +1,7 @@
 #!/bin/bash
 # Rocky Linux / 1Panel: download images only; no Node, npm or source build.
 set -eu
-prefix=''; public_url=''; version='0.6.4'; output='/opt/lan-note-sync'; output_set=0; data_dir=''; prepare_only=0; upgrade=0; listen=127.0.0.1
+prefix=''; public_url=''; version='0.6.5'; output='/opt/lan-note-sync'; output_set=0; data_dir=''; prepare_only=0; upgrade=0; listen=127.0.0.1
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --image-prefix) prefix=$2; shift 2;;

@@ -1,6 +1,6 @@
 # Rocky Linux / 1Panel：使用 GHCR 镜像部署
 
-当前版本 0.6.4 已在隔离 Linux 上通过完整真实 CouchDB 测试（见[验收清单](RELEASE_CHECKLIST.md)），但未在目标 Rocky Linux / 1Panel 或生产跨版本升级中验证；部分故障注入、容量与代理限流场景仍以 SQLite／模拟环境覆盖。下列 0.6.4 镜像名是部署配置示例；使用前须核实对应镜像已发布、与所需源码提交匹配且通过验收，不能从本地构建成功推断远端镜像已更新。执行前备份并参考[发布前验收清单](RELEASE_CHECKLIST.md)。
+当前版本 0.6.5 已在隔离 Linux 上通过完整真实 CouchDB 测试（见[验收清单](RELEASE_CHECKLIST.md)），但未在目标 Rocky Linux / 1Panel 或生产跨版本升级中验证；部分故障注入、容量与代理限流场景仍以 SQLite／模拟环境覆盖。下列 0.6.4 镜像名是部署配置示例；使用前须核实对应镜像已发布、与所需源码提交匹配且通过验收，不能从本地构建成功推断远端镜像已更新。执行前备份并参考[发布前验收清单](RELEASE_CHECKLIST.md)。
 
 ## 发布状态
 
@@ -148,6 +148,6 @@ docker compose up -d --no-deps sync
 - 生产 Compose 已使用 Docker Compose 2.39.4 完成 config 校验，无源码 build。
 - 镜像配置生成测试通过：固定版本、自动随机密码、重复执行保留原配置、拒绝 latest。
 - 数据盘新增测试覆盖目录布局、空格路径、保留既有配置、拒绝隐式迁移和符号链接、受限权限初始化及正常重跑不重新标记数据目录。实际 SELinux enforcing 仍需在 Rocky Linux 主机验收。
-- 当前版本 0.6.4 本地 npm test：167 项，151 通过、0 失败、16 按环境跳过；火影隔离 CouchDB 3.5.3 上 167 项，161 通过、0 失败、6 项 Windows 专属跳过。包含旧部署升级、管理员登录、多仓库、排除规则、目录树覆盖、安装器切换、版本一致性与代理限流回归。
+- 当前版本 0.6.4 本地 npm test：170 项，154 通过、0 失败、16 按环境跳过；火影隔离 CouchDB 3.5.3 上 170 项，164 通过、0 失败、6 项 Windows 专属跳过。包含旧部署升级、管理员登录、多仓库、排除规则、目录树覆盖、安装器切换、版本一致性与代理限流回归。
 - 真实 WSL ext4 绑定挂载验证通过：受限权限初始化、两个服务 healthy、HTTP 配对/提交、强制重启网关及数据库后原始正文与修订保留。运行使用 host-network 覆盖；默认 bridge 和 Rocky SELinux enforcement 尚未实测。
 - GHCR 双架构构建发布、匿名 manifest 获取、Windows/macOS/Linux CI 已验证；未在用户实际 Rocky Linux / 1Panel 主机部署验收。

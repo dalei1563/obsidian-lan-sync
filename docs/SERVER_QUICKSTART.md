@@ -1,6 +1,6 @@
 # LAN Note Sync 部署与运维
 
-本文适用于现行 LAN 路线。0.6.4 已在隔离 Linux 上通过完整真实 CouchDB 3.5.3 测试（Windows 本机 151 项通过、火影 161 项通过），并完成火影测试部署的 0.6.4 升级；但实际 Rocky Linux / 1Panel、跨机 HTTPS、macOS Obsidian GUI 和生产跨版本升级尚未验收。投入实际使用前请完成[发布前验收清单](RELEASE_CHECKLIST.md)。下面是部署步骤，不代表已在目标环境执行。
+本文适用于现行 LAN 路线。0.6.5 已在隔离 Linux 上通过完整真实 CouchDB 3.5.3 测试（Windows 本机 154 项通过、火影 164 项通过），并完成火影测试部署的 0.6.4 升级；但实际 Rocky Linux / 1Panel、跨机 HTTPS、macOS Obsidian GUI 和生产跨版本升级尚未验收。投入实际使用前请完成[发布前验收清单](RELEASE_CHECKLIST.md)。下面是部署步骤，不代表已在目标环境执行。
 
 1Panel / Rocky Linux 使用预构建镜像时，见 [GHCR 镜像部署指南](ONEPANEL_GHCR.md)。下面为源码构建部署，生产镜像部署不需要在服务器编译。
 
@@ -128,4 +128,4 @@ docker compose cp sync:/tmp/couch-export-new ./couch-export-new
 
 ## 当前验收范围
 
-当前为 0.6.4 试用路线，同步桌面端完整文件树（Markdown、附件、文件夹、空文件夹），不含移动端和端到端加密。旧版本曾在 Windows、真实 CouchDB 和 WSL 隔离 Docker 的 host-network 环境验证。0.6.4 已在火影隔离 CouchDB 3.5.3 上跑通 161 项测试，并在 Windows Obsidian 1.12.7 隔离 Vault 完成首次同步、整树上传、远端拉取、远端删除、重启恢复与冲突解决；覆盖范围和剩余未验证项见 `docs/RELEASE_CHECKLIST.md`。macOS 实机、目标机默认 bridge 网络、跨机 HTTPS、NAS 权限和长期运行仍需实际验收。
+当前为 0.6.5 试用路线，同步桌面端完整文件树（Markdown、附件、文件夹、空文件夹），不含移动端和端到端加密。旧版本曾在 Windows、真实 CouchDB 和 WSL 隔离 Docker 的 host-network 环境验证。0.6.5 已在火影隔离 CouchDB 3.5.3 上跑通 164 项测试，并在 Windows Obsidian 1.12.7 隔离 Vault 完成首次同步、整树上传、远端拉取、远端删除、重启恢复与冲突解决；覆盖范围和剩余未验证项见 `docs/RELEASE_CHECKLIST.md`。macOS 实机、目标机默认 bridge 网络、跨机 HTTPS、NAS 权限和长期运行仍需实际验收。

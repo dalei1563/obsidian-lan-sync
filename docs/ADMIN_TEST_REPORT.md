@@ -1,6 +1,6 @@
 # 0.4 管理台与排除规则验收
 
-> 历史记录：本文件针对 0.4。当前 0.6.4 的验证结果见[发布前验收清单](RELEASE_CHECKLIST.md)与 [design-qa.md](../design-qa.md)。
+> 历史记录：本文件针对 0.4。当前 0.6.5 的验证结果见[发布前验收清单](RELEASE_CHECKLIST.md)与 [design-qa.md](../design-qa.md)。
 
 日期：2026-11-08。运行后端为自研 Node 网关 + CouchDB 3.5.3，管理台包含在网关镜像中，不增加账户服务或额外容器。
 

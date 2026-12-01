@@ -50,9 +50,16 @@ async function main() {
     try {
       if (command === 'pair' || command === 'invite') {
         const defaultVault = join(data, 'default-vault');
-        const existingVault = option('vault') || (command === 'invite' && !process.argv.includes('--new-vault') && existsSync(defaultVault) ? readFileSync(defaultVault, 'utf8').trim() : undefined);
-        const result = await store.createPair(option('name', 'My Notes'), existingVault);
-        if (command === 'invite' && !existsSync(defaultVault)) writeFileSync(defaultVault, result.vaultId, { flag: 'wx', mode: 0o600 });
+        const explicit = option('vault');
+        // `--new-vault` and an explicit `--vault` deliberately leave the default pointer alone.
+        const remembered = !explicit && command === 'invite' && !process.argv.includes('--new-vault') && existsSync(defaultVault)
+          ? readFileSync(defaultVault, 'utf8').trim() : '';
+        // Deleting a vault from the admin console leaves this pointer behind. Creating a
+        // fresh default is better than failing every later invite with "vault not found".
+        const usable = remembered && (await store.listVaults()).some(vault => vault.id === remembered) ? remembered : undefined;
+        if (remembered && !usable) console.error(`Default vault ${remembered} no longer exists; creating a new one.`);
+        const result = await store.createPair(option('name', 'My Notes'), explicit || usable);
+        if (command === 'invite' && !explicit && !usable && (remembered || !existsSync(defaultVault))) writeFileSync(defaultVault, result.vaultId, { mode: 0o600 });
         console.log(`Vault: ${result.vaultId}\nPairing code (single use, 10 minutes): ${result.code}`);
         if (command === 'invite') {
           const target = (await store.listVaults()).find(vault => vault.id === result.vaultId);

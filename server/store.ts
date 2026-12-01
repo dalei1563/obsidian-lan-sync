@@ -60,6 +60,9 @@ export class Store implements Backend {
     const code = randomBytes(12).toString('hex');
     const expires = Date.now() + 10 * 60 * 1000;
     this.transaction(() => {
+      // An explicit id must name an existing vault, like the CouchDB backend. Silently
+      // creating one would hide a typo behind an empty vault nobody joins.
+      if (vaultId && !this.db.prepare('SELECT 1 FROM vaults WHERE id=?').get(vid)) throw new SyncError('vault_missing', '指定的远端笔记库不存在，请检查 Vault ID', 404);
       this.db.prepare('INSERT OR IGNORE INTO vaults(id,name,created_at) VALUES (?,?,?)').run(vid, vaultName, Date.now());
       this.vault(vid);
       this.db.prepare('DELETE FROM pairing WHERE expires < ?').run(Date.now());
