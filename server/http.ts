@@ -33,9 +33,26 @@ export function checkRate(limits: Map<string, {count: number; until: number}>, k
   return bucket.count <= (key.endsWith(':pair') ? 10 : 1200);
 }
 const ipPattern = /^(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9a-fA-F:.]{2,45})$/;
+/** A timer that never keeps the process alive on its own. */
+const idle = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, Math.max(0, ms)).unref(); });
 /** `::ffff:127.0.0.1` and `127.0.0.1` must compare as the same peer. */
 const normalizeAddress = (value: string) => value.toLowerCase().replace(/^::ffff:/, '');
 export type TrustProxy = false | true | string[];
+
+/** Longest hold a client may request. Kept under the 30 s request timeout and
+ *  comfortably under a reverse proxy's usual 60 s read timeout. */
+export const MAX_CHANGES_WAIT_SECONDS = 10;
+
+/**
+ * `wait` is in seconds. Absent, zero, negative or malformed values keep the
+ * historical immediate response so older clients are unaffected.
+ */
+export function parseChangesWait(value: string | null): number {
+  if (value === null) return 0;
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  return Math.min(Math.ceil(seconds), MAX_CHANGES_WAIT_SECONDS);
+}
 /**
  * Parses SYNC_TRUST_PROXY. Unset/`false` keeps the socket address. `true` trusts
  * any peer (only for isolated networks). A comma separated list of proxy
@@ -78,7 +95,7 @@ export function makeServer(store: Backend, tls?: ServerOptions, distribution?: D
       if (!checkRate(limits, key, now)) {
         res.setHeader('Retry-After', '60'); throw new SyncError('rate_limited', '请求过于频繁，请稍后重试', 429);
       }
-      if (req.method === 'GET' && url.pathname === '/v1/health') { await store.health(); return json(res, 200, { ok: true, protocol: PROTOCOL, backend: store.kind }); }
+      if (req.method === 'GET' && url.pathname === '/v1/health') { await store.health(); return json(res, 200, { ok: true, protocol: PROTOCOL, backend: store.kind, longPoll: MAX_CHANGES_WAIT_SECONDS }); }
       if (await admin.handle(req, res, url, ip)) return;
       if (req.method === 'GET' && distribution?.serve(url.pathname, res)) return;
       if (req.method === 'GET' && url.pathname === '/') {
@@ -98,7 +115,25 @@ export function makeServer(store: Backend, tls?: ServerOptions, distribution?: D
       if (admin.isRestoring(vaultId)) throw new SyncError('restore_busy', '管理员正在恢复仓库，同步将稍后重试', 503);
       if (req.method === 'GET' && action === 'state' && !target) return json(res, 200, await store.snapshot(vaultId));
       if (req.method === 'GET' && action === 'changes' && !target) {
-        return json(res, 200, await store.changes(vaultId, url.searchParams.get('after') ?? 0, url.searchParams.get('epoch') ?? ''));
+        const after = url.searchParams.get('after') ?? 0;
+        const epoch = url.searchParams.get('epoch') ?? '';
+        const wait = parseChangesWait(url.searchParams.get('wait'));
+        let page = await store.changes(vaultId, after, epoch);
+        if (wait > 0) {
+          const deadline = Date.now() + wait * 1000;
+          while (!page.changes.length && !page.more && !res.destroyed) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) break;
+            const started = Date.now();
+            await store.waitForChange(vaultId, page.cursor, epoch, remaining);
+            if (res.destroyed) return;
+            page = await store.changes(vaultId, page.cursor, epoch);
+            // A wake caused by a document that does not belong to this vault (the
+            // CouchDB changes feed is database-wide) must not become a busy loop.
+            if (!page.changes.length && !page.more && Date.now() - started < 50 && deadline > Date.now()) await idle(Math.min(100, deadline - Date.now()));
+          }
+        }
+        return json(res, 200, page);
       }
       if (action === 'objects' && target) {
         if (req.method === 'PUT') { await store.putObject(vaultId, target, await body(req, MAX_BYTES)); return json(res, 200, { ok: true }); }

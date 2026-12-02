@@ -10,6 +10,10 @@ export function normalizeServer(value: string, allowHttp = false): string {
   return u.origin;
 }
 export class Remote {
+  /** Longest hold the server advertises for `/changes?wait=`, in seconds. 0 means
+   *  the gateway only answers immediately and the plugin keeps its polling loop. */
+  longPoll = 0;
+  private verifiedAt = 0;
   constructor(readonly url: string, readonly vaultId: string, readonly token: string, readonly transport: Transport) {}
   async request(path: string, method = 'GET', body?: Buffer, binary = false): Promise<Buffer> {
     const response = await this.transport(this.url + path, method, {
@@ -29,6 +33,19 @@ export class Remote {
     try { health = JSON.parse((await this.request('/v1/health')).toString('utf8')); }
     catch (error) { if (error instanceof SyntaxError) throw new Error('服务端协议响应无效，请联系管理员'); throw error; }
     if (!health?.ok || health.protocol !== PROTOCOL) throw new Error('客户端与服务端版本不兼容，请向管理员获取匹配版本');
+    this.longPoll = typeof health.longPoll === 'number' && Number.isFinite(health.longPoll) && health.longPoll > 0 ? Math.min(health.longPoll, 30) : 0;
+  }
+  /**
+   * Version check for the sync loop. The protocol and long-poll capability of a
+   * running gateway cannot change without the connection failing, so a failed
+   * check resets this and the next attempt asks again. This removes one round
+   * trip from every keystroke-triggered sync without weakening the handshake
+   * that a fresh connection still performs.
+   */
+  async ensureProtocol(): Promise<void> {
+    if (this.verifiedAt && Date.now() - this.verifiedAt < 5 * 60 * 1000) return;
+    await this.verifyProtocol();
+    this.verifiedAt = Date.now();
   }
   async snapshot(): Promise<Snapshot> {
     const s = JSON.parse((await this.request(this.path('state'))).toString('utf8')) as Snapshot;
@@ -37,8 +54,9 @@ export class Remote {
     for (const file of s.files) { if (!file.heads.length) throw new Error('远端文件缺少版本'); file.heads = file.heads.map(validateRevision); if (file.heads.some(r => r.fileId !== file.fileId)) throw new Error('远端文件身份无效'); }
     return s;
   }
-  async changes(cursor: Cursor, epoch: string): Promise<Changes> {
-    const c = JSON.parse((await this.request(this.path(`changes?after=${encodeURIComponent(cursor)}&epoch=${encodeURIComponent(epoch)}`))).toString('utf8')) as Changes;
+  async changes(cursor: Cursor, epoch: string, waitSeconds = 0): Promise<Changes> {
+    const wait = waitSeconds > 0 ? `&wait=${Math.max(1, Math.ceil(waitSeconds))}` : '';
+    const c = JSON.parse((await this.request(this.path(`changes?after=${encodeURIComponent(cursor)}&epoch=${encodeURIComponent(epoch)}${wait}`))).toString('utf8')) as Changes;
     if (!Array.isArray(c.changes) || !validCursor(c.cursor)) throw new Error('远端游标无效');
     if (c.excludedPaths !== undefined) c.excludedPaths = normalizeExclusions(c.excludedPaths);
     for (const event of c.changes) {

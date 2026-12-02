@@ -17,5 +17,5 @@ check_hash() {
 }
 check_hash "$stage/compose.production.yaml" 1e82fef8aeb567328851175ee102a528b650fc24d6233bf99941b42407e60732
 check_hash "$stage/deployment/setup-images.sh" 82c8c574f91cb34fb8d1f53e7f4372d217f980dddb9a8c4445421536967fa644
-bash "$stage/deployment/setup-images.sh" --image-prefix ghcr.io/dalei1563/obsidian-lan-sync --version 0.6.5 --expose-lan "$@"
+bash "$stage/deployment/setup-images.sh" --image-prefix ghcr.io/dalei1563/obsidian-lan-sync --version 0.6.6 --expose-lan "$@"
 

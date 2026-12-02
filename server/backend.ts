@@ -20,6 +20,13 @@ export interface Backend {
   getObject(vaultId: string, sha: string): Awaitable<Buffer>;
   snapshot(vaultId: string): Awaitable<Snapshot>;
   changes(vaultId: string, after: Cursor, epoch: string): Awaitable<Changes>;
+  /**
+   * Suspends until the vault has a revision after `after`, or `waitMs` elapses.
+   * Returns without a result: the caller re-reads `changes` and decides. This is
+   * deliberately separate from `changes` so a long wait never holds a storage
+   * transaction or the CouchDB serial queue that commits need.
+   */
+  waitForChange(vaultId: string, after: Cursor, epoch: string, waitMs: number): Awaitable<void>;
   commit(vaultId: string, input: unknown, deviceId: string, expectedHeads?: string[]): Awaitable<CommitResult>;
   known(vaultId: string, ids: unknown): Awaitable<string[]>;
   history(vaultId: string, fileId: string, before?: Cursor): Awaitable<{ seq: Cursor; revision: Revision; createdAt?: number | null }[]>;

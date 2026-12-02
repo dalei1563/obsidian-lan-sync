@@ -124,6 +124,27 @@ test('real CouchDB: whole vault restore reconstructs old state after restart and
   const history = await f.store.history(f.first.vaultId, a.fileId);
   assert.equal(history.length, 3); assert.deepEqual(history[0].revision.parents, [updated.id]);
 });
+test('real CouchDB: changes long polling wakes on a remote commit and returns at the deadline', real, async t => {
+  const f = await couchFixture(t), bytes = Buffer.from('wake');
+  // Upload before the baseline snapshot: a pending object document would
+  // otherwise wake the poll immediately and the assertion would prove nothing.
+  await f.remoteA.put(bytes, hash(bytes));
+  const snapshot = await f.store.snapshot(f.first.vaultId);
+
+  const started = Date.now();
+  const waiting = f.store.waitForChange(f.first.vaultId, snapshot.cursor, snapshot.epoch, 8000);
+  const commit = (async () => { await new Promise(done => setTimeout(done, 300)); await f.remoteA.commit(revision(f.first.deviceId, bytes)); })();
+  await waiting;
+  const wakeMs = Date.now() - started;
+  await commit;
+  assert.ok(wakeMs >= 250 && wakeMs < 6000, `long poll woke after ${wakeMs} ms; it must wait for the commit`);
+
+  const current = await f.store.snapshot(f.first.vaultId);
+  const idleStart = Date.now();
+  await f.store.waitForChange(f.first.vaultId, current.cursor, current.epoch, 700);
+  const idleMs = Date.now() - idleStart;
+  assert.ok(idleMs >= 500 && idleMs < 5000, `idle long poll returned after ${idleMs} ms`);
+});
 test('real CouchDB: a second independent gateway volume cannot write to the same database', real, async t => {
   const f = await couchFixture(t);
   await assert.rejects(CouchStore.open({ ...f.options, root: join(f.root, 'unrelated-gateway') }), /另一套网关/);

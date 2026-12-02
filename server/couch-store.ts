@@ -55,9 +55,9 @@ export class CouchStore implements Backend {
     for (const vault of await store.prefix('vault:')) if (vault.deleting) await store.deleteVault(vault.vaultId, vault.name);
     await store.refresh(); return store;
   }
-  private async raw(path: string, method = 'GET', body?: unknown, accepted = [200, 201, 202]): Promise<Response> {
+  private async raw(path: string, method = 'GET', body?: unknown, accepted = [200, 201, 202], timeoutMs = 15000): Promise<Response> {
     let response: Response;
-    try { response = await fetch(this.base + path, { method, headers: { Authorization: this.auth, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000), redirect: 'error' }); }
+    try { response = await fetch(this.base + path, { method, headers: { Authorization: this.auth, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' }); }
     catch { throw new SyncError('couch_unavailable', '同步数据库暂时无法连接，请稍后重试或联系管理员', 503); }
     if (!accepted.includes(response.status)) {
       if (response.status === 409) throw new SyncError('couch_conflict', '数据库记录发生并发修改，请重试');
@@ -294,6 +294,20 @@ export class CouchStore implements Backend {
       for (const row of page.results) if (row.doc?.type === 'revision' && row.doc.vaultId === vaultId) changes.push({ seq: row.seq as Cursor, file: this.file(vaultId, row.doc.revision.fileId) });
       return { serverId: this.serverId, epoch: this.epoch, cursor: page.last_seq, more: page.pending > 0, changes, excludedPaths: await this.exclusions(vaultId) };
     });
+  }
+  async waitForChange(_vaultId: string, after: Cursor, epoch: string, waitMs: number): Promise<void> {
+    if (epoch !== this.epoch || !validCursor(after)) return;
+    const limit = Math.max(0, Math.min(waitMs, 30000));
+    if (!limit) return;
+    // CouchDB itself answers immediately when something already follows `after`,
+    // and otherwise holds the response until a change arrives or the timeout
+    // expires — the mechanism Self-hosted LiveSync uses. Deliberately outside
+    // `serial`: a long wait must not block commits queued by this gateway.
+    const text = `/_changes?feed=longpoll&since=${encodeURIComponent(after)}&limit=1&timeout=${Math.ceil(limit)}`;
+    // The local abort guard stays above the server timeout so a normal expiry is
+    // not reported as an outage; a real outage surfaces on the next `changes`.
+    try { await this.raw(text, 'GET', undefined, [200], limit + 5000); }
+    catch (e) { if (!(e instanceof SyncError && e.code === 'couch_unavailable')) throw e; }
   }
   commit(vaultId: string, input: unknown, deviceId: string, expectedHeads?: string[]): Promise<CommitResult> {
     return this.serial(async () => {

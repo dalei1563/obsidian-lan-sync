@@ -6,7 +6,7 @@ import { AddressInfo } from 'node:net';
 import { Store } from '../server/store';
 import { hash, id, validatePath } from '../shared/protocol';
 import { fixture, revision, transport } from './helpers';
-import { checkRate, clientAddress, makeServer, parseTrustProxy } from '../server/http';
+import { checkRate, clientAddress, makeServer, MAX_CHANGES_WAIT_SECONDS, parseChangesWait, parseTrustProxy } from '../server/http';
 
 test('pairing is single use, expires, is vault-scoped, and can be revoked', async t => {
   const f = await fixture(t);
@@ -96,6 +96,44 @@ test('incremental pagination, epoch checks, backup and restoration preserve hist
     assert.equal(restored.snapshot(f.first.vaultId).files[0].heads[0].id, last.id);
     assert.deepEqual(restored.getObject(f.first.vaultId, hash(data)), data);
   } finally { restored.close(); }
+});
+test('changes long polling holds the request and returns as soon as a device commits', async t => {
+  const f = await fixture(t);
+  const snapshot = f.store.snapshot(f.first.vaultId);
+  const headers = { Authorization: 'Bearer ' + f.first.token };
+  const path = `/v1/vaults/${f.first.vaultId}/changes?after=${snapshot.cursor}&epoch=${encodeURIComponent(snapshot.epoch)}`;
+
+  // Nothing to report: the request is released at the deadline, not before.
+  const idleStart = Date.now();
+  const idle = await transport(f.url + path + '&wait=1', 'GET', headers);
+  const idleMs = Date.now() - idleStart;
+  assert.equal(idle.status, 200);
+  assert.deepEqual(JSON.parse(idle.body.toString('utf8')).changes, []);
+  assert.ok(idleMs >= 900 && idleMs < 4000, `idle long poll returned after ${idleMs} ms`);
+
+  // A commit made by another device releases the parked request immediately.
+  const started = Date.now();
+  const pending = transport(f.url + path + '&wait=8', 'GET', headers);
+  await new Promise(done => setTimeout(done, 200));
+  const data = Buffer.from('另一个设备写入');
+  f.store.putObject(f.first.vaultId, hash(data), data);
+  f.store.commit(f.first.vaultId, revision(f.first.deviceId, data), f.first.deviceId);
+  const response = await pending;
+  const body = JSON.parse(response.body.toString('utf8'));
+  assert.equal(response.status, 200);
+  assert.equal(body.changes.length, 1);
+  assert.equal(body.changes[0].file.heads[0].path, 'note.md');
+  assert.ok(Date.now() - started < 4000, 'commit should wake the long poll well before the wait expires');
+});
+test('changes wait parameter is bounded and ignores malformed values', () => {
+  assert.equal(parseChangesWait(null), 0);
+  assert.equal(parseChangesWait(''), 0);
+  assert.equal(parseChangesWait('0'), 0);
+  assert.equal(parseChangesWait('-3'), 0);
+  assert.equal(parseChangesWait('abc'), 0);
+  assert.equal(parseChangesWait('0.4'), 1);
+  assert.equal(parseChangesWait('3'), 3);
+  assert.equal(parseChangesWait('9999'), MAX_CHANGES_WAIT_SECONDS);
 });
 test('trusted proxy mode keys rate limits by the client hop and ignores spoofed prefixes', async t => {
   const runtime = resolve('.test-runtime'), root = join(runtime, 'proxy-' + id()); mkdirSync(root, { recursive: true });

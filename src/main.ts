@@ -1,7 +1,7 @@
 import { FileSystemAdapter, Modal, Notice, Plugin, requestUrl, requireApiVersion, Setting } from 'obsidian';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
-import { id, PROTOCOL, Revision } from '../shared/protocol';
+import { id, PROTOCOL, Revision, SyncError } from '../shared/protocol';
 import { DEFAULT_SETTINGS, LanSettings, LanSettingTab } from './settings';
 import { DiskState } from './sync/disk-state';
 import { Engine, newState } from './sync/engine';
@@ -23,6 +23,9 @@ export default class LanSyncPlugin extends Plugin {
   status = '未配对';
   private bar!: HTMLElement;
   private debounce?: number;
+  private watchStarted = false;
+  private watchStopped = false;
+  private wakeWatch?: () => void;
   private failures = 0;
   private nextAttempt = 0;
   private working = false;
@@ -78,7 +81,7 @@ export default class LanSyncPlugin extends Plugin {
       this.setStatus(this.settings.enabled ? '等待同步' : '本地待检查（自动同步已暂停）');
       if (!this.settings.enabled) return;
       if (this.debounce) window.clearTimeout(this.debounce);
-      this.debounce = window.setTimeout(() => { if (this.settings.enabled) void this.sync(false); }, 2000);
+      this.debounce = window.setTimeout(() => { if (this.settings.enabled) void this.sync(false); }, 600);
     };
     this.registerEvent(this.app.vault.on('create', changed));
     this.registerEvent(this.app.vault.on('modify', changed));
@@ -87,7 +90,13 @@ export default class LanSyncPlugin extends Plugin {
       if (this.local?.applying || !this.engine?.state.initialized) return;
       void this.engine.noteRename(oldPath, file.path).then(changed).catch(() => this.setStatus('路径不受支持，请查看设置'));
     }));
-    this.registerInterval(window.setInterval(() => { if (this.settings.enabled && Date.now() >= this.nextAttempt) void this.sync(false, true); }, 5000));
+    // Watchdog only. The watch loop owns discovery in both modes and keeps
+    // `watchStarted` true while it lives; this interval resumes polling if it
+    // ever dies, and never runs alongside it.
+    this.registerInterval(window.setInterval(() => {
+      if (!this.settings.enabled || this.watchStarted) return;
+      if (Date.now() >= this.nextAttempt) void this.sync(false, true);
+    }, 5000));
     this.registerInterval(window.setInterval(() => { if (this.settings.autoUpdate && this.settings.vaultId) void this.checkUpdatesInBackground(); }, 6 * 60 * 60 * 1000));
     this.registerInterval(window.setInterval(() => { if (this.settings.storageLimitMiB > 0 && this.engine && this.disk && this.local) void this.checkStorage(false).catch(() => this.setStatus('容量检查失败，请打开设置重试')); }, 6 * 60 * 60 * 1000));
     this.registerEvent(this.app.workspace.on('active-leaf-change', changed));
@@ -104,6 +113,7 @@ export default class LanSyncPlugin extends Plugin {
   }
   onunload(): void {
     this.disposed = true;
+    this.watchStopped = true; this.wakeWatch?.();
     for (const modal of this.workflowDialogs) modal.close();
     this.workflowDialogs.clear();
     if (this.debounce) window.clearTimeout(this.debounce);
@@ -262,6 +272,7 @@ export default class LanSyncPlugin extends Plugin {
       this.local = new ObsidianVault(this.app, this.disk);
       this.engine = new Engine(new Remote(url, this.settings.vaultId, token, this.transport), this.local, state, s => this.disk!.save(s), m => this.setStatus(m), { excludedPaths: () => this.settings.excludedPaths, configDir: this.app.vault.configDir });
       this.setStatus(expandedScope ? '同步范围已扩展，请先选择并预览覆盖方向' : state.overwrite ? '覆盖尚未完成，请在设置中重新预览' : !state.initialized ? '已配对，等待首次同步预览' : this.settings.enabled ? '等待同步' : '自动同步已暂停');
+      if (state.initialized) this.startWatch();
     } catch (e) { this.disk.close(); this.disk = undefined; throw e; }
   }
   async pair(code: string, server = this.settings.server, allowHttp = this.settings.allowHttp): Promise<void> {
@@ -345,7 +356,58 @@ export default class LanSyncPlugin extends Plugin {
       this.failures++; this.nextAttempt = Date.now() + Math.min(60000, 5000 * 2 ** Math.min(this.failures - 1, 4));
       const message = e instanceof Error ? e.message : '同步失败'; this.setStatus(message);
       if (manual) new Notice(message, 8000);
-    } finally { this.working = false; }
+    } finally { this.working = false; this.startWatch(); }
+  }
+  /**
+   * Keeps one long poll open against the gateway and applies a change as soon as
+   * it arrives. The plugin used to poll every 5 seconds; with `wait` the server
+   * holds the request and answers immediately when another device commits, which
+   * is the mechanism Self-hosted LiveSync gets its sub-second latency from.
+   */
+  private startWatch(): void {
+    if (this.watchStarted || this.disposed) return;
+    this.watchStarted = true;
+    void this.watch();
+  }
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>(resolve => {
+      let settled = false;
+      const finish = () => { if (settled) return; settled = true; this.wakeWatch = undefined; window.clearTimeout(timer); resolve(); };
+      const timer = window.setTimeout(finish, Math.max(0, ms));
+      this.wakeWatch = finish;
+    });
+  }
+  private async watch(): Promise<void> {
+    let failures = 0;
+    try {
+      while (!this.disposed && !this.watchStopped) {
+        const engine = this.engine;
+        if (!this.settings.enabled || !engine?.state.initialized) { await this.sleep(1000); continue; }
+        const wait = engine.remote.longPoll;
+        // No long-poll support: this loop becomes the 5 second poll. Re-checking
+        // each cycle means a gateway upgrade starts long polling without a restart.
+        if (!wait) { await this.sleep(5000); await this.sync(false, true); continue; }
+        if (this.working) { await this.sleep(200); continue; }
+        const blocked = this.nextAttempt - Date.now();
+        if (blocked > 0) { await this.sleep(Math.min(blocked + 50, 5000)); continue; }
+        try {
+          const page = await engine.remote.changes(engine.state.cursor, engine.state.epoch, wait);
+          if (this.disposed || this.watchStopped) return;
+          failures = 0;
+          if (page.changes.length || page.more) await this.sync(false, true);
+        } catch (e) {
+          if (this.disposed || this.watchStopped) return;
+          // An ordinary sync repairs a stale cursor, a removed vault or a restore
+          // in progress, and reports the real problem if it cannot. Backing off
+          // would only delay that, so let the sync set its own retry deadline.
+          if (e instanceof SyncError && ['resync_required', 'vault_missing', 'restore_busy'].includes(e.code)) {
+            await this.sync(false, true); await this.sleep(500); continue;
+          }
+          failures++;
+          await this.sleep(Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 4)));
+        }
+      }
+    } finally { this.watchStarted = false; }
   }
   async showIssues(): Promise<void> {
     if (!this.engine) { new Notice('请在设置中连接同步服务'); return; }

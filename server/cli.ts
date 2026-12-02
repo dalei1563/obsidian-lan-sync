@@ -40,7 +40,14 @@ async function main() {
       }, { trustProxy: parseTrustProxy(process.env.SYNC_TRUST_PROXY) });
       server.on('error', e => { console.error('Server failed:', e.message); void cleanup(); process.exitCode = 1; });
       server.listen(port, host, () => console.log(`LAN Note Sync listening on ${cert ? 'https' : 'http'}://${host}:${port}`));
-      const stop = () => { server.close(() => { void cleanup(); process.exitCode = 0; }); server.closeIdleConnections(); };
+      const stop = () => {
+        server.close(() => { void cleanup(); process.exitCode = 0; });
+        server.closeIdleConnections();
+        // A request may be parked in a changes long poll. Give it a moment to
+        // finish cleanly, then drop it so container shutdown is not delayed;
+        // clients treat the closed connection as a normal retry.
+        setTimeout(() => server.closeAllConnections(), 3000).unref();
+      };
       process.once('SIGINT', stop); process.once('SIGTERM', stop);
     } catch (e) { await cleanup(); throw e; }
     return;

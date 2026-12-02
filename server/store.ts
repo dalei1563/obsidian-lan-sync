@@ -14,6 +14,8 @@ export class Store implements Backend {
   readonly root: string;
   readonly serverId: string;
   readonly epoch: string;
+  /** Vault id -> pending long-poll waiters, woken by a committed change. */
+  private readonly waiters = new Map<string, Set<() => void>>();
   constructor(root: string, newEpoch = false) {
     this.root = resolve(root);
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
@@ -151,7 +153,8 @@ export class Store implements Backend {
   }
   setExclusions(vaultId: string, input: unknown): string[] {
     this.vault(vaultId); const rules = normalizeExclusions(input);
-    this.db.prepare('UPDATE vaults SET excluded_paths=? WHERE id=?').run(JSON.stringify(rules), vaultId); return rules;
+    this.db.prepare('UPDATE vaults SET excluded_paths=? WHERE id=?').run(JSON.stringify(rules), vaultId);
+    this.wakeChanges(vaultId); return rules;
   }
   listVaults(): VaultSummary[] {
     return (this.db.prepare('SELECT * FROM vaults WHERE archived=0 ORDER BY COALESCE(created_at,0) DESC,id').all() as Row[]).map(vault => {
@@ -204,6 +207,35 @@ export class Store implements Backend {
     return { serverId: this.serverId, epoch: this.epoch, cursor: page.length ? Number(page[page.length - 1].seq) : after,
       more: rows.length > limit, changes: page.map(r => ({ seq: Number(r.seq), file: JSON.parse(r.payload) })), excludedPaths: this.exclusions(vaultId) };
   }
+  /** Resolves waiting requests; safe to call with no listeners. */
+  private wakeChanges(vaultId: string): void {
+    const set = this.waiters.get(vaultId);
+    if (!set) return;
+    const listeners = [...set]; set.clear(); this.waiters.delete(vaultId);
+    for (const listener of listeners) listener();
+  }
+  waitForChange(vaultId: string, afterInput: Cursor, epoch: string, waitMs: number): Promise<void> {
+    const after = Number(afterInput);
+    if (!Number.isSafeInteger(after) || after < 0 || epoch !== this.epoch) return Promise.resolve();
+    const max = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0) n FROM changes WHERE vault_id=?').get(vaultId) as Row).n);
+    if (after < max) return Promise.resolve();
+    const limit = Math.max(0, Math.min(waitMs, 30000));
+    return new Promise<void>(resolve => {
+      let set = this.waiters.get(vaultId);
+      if (!set) this.waiters.set(vaultId, set = new Set());
+      let done = false;
+      const finish = () => {
+        if (done) return; done = true;
+        clearTimeout(timer);
+        const current = this.waiters.get(vaultId);
+        if (current) { current.delete(finish); if (!current.size) this.waiters.delete(vaultId); }
+        resolve();
+      };
+      const timer = setTimeout(finish, limit);
+      timer.unref?.();
+      set!.add(finish);
+    });
+  }
   commit(vaultId: string, input: unknown, deviceId: string, expectedHeads?: string[]): CommitResult {
     const revision = validateRevision(input);
     if (revision.clientId !== deviceId) throw new SyncError('wrong_device', '修订必须属于当前设备', 403);
@@ -241,6 +273,9 @@ export class Store implements Backend {
       const seq = Number(this.db.prepare('INSERT INTO changes(vault_id,file_id,revision_id,payload) VALUES (?,?,?,?)').run(vaultId, revision.fileId, revision.id, JSON.stringify(file)).lastInsertRowid);
       const result = { revision, file, seq };
       this.db.prepare('INSERT INTO operations VALUES (?,?,?)').run(vaultId, revision.id, JSON.stringify(result));
+      // Asked long-polling clients to re-read after this transaction commits; the
+      // awaiting promise resumes on a later tick, never before COMMIT.
+      this.wakeChanges(vaultId);
       return result;
     });
   }
