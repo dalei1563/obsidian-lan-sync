@@ -61,7 +61,7 @@ export class LanSettingTab extends PluginSettingTab {
     const serverRules = plugin.engine?.state.serverExcludedPaths ?? [];
     if (serverRules.length) containerEl.createEl('p', { text: '后台仓库排除规则：' + serverRules.join('；') });
     const details = containerEl.createEl('details'); details.createEl('summary', { text: '连接诊断与恢复' });
-    details.createEl('p', { text: '打开中的笔记会等待关闭后再接收远端替换。历史版本可在管理员后台查看和恢复。' });
+    details.createEl('p', { text: '打开中的笔记会立即接收远端更新，Obsidian 会自动刷新编辑器；只有存在未保存修改时才会等待保存。历史版本可在管理员后台查看和恢复。' });
     if (plugin.settings.vaultId) {
       details.createEl('p', { text: `服务：${plugin.settings.server}；设备：${plugin.settings.deviceId.slice(0, 8)}` });
       new Setting(details).addButton(b => b.setButtonText('检查连接').onClick(() => void plugin.action(async () => { await plugin.diagnose(); this.display(); })));

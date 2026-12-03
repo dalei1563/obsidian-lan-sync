@@ -1,10 +1,21 @@
 import { App, FileSystemAdapter, FileView, TFile, TFolder } from 'obsidian';
-import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { hash, MAX_BYTES, MAX_FILES, NodeKind, pathKey, validatePath } from '../../shared/protocol';
 import { ApplyRequest, LocalVault } from './engine';
 import { DiskState } from './disk-state';
 import { isExcluded } from '../../shared/exclusions';
+
+/** The slice of Obsidian's Editor that a remote write needs. */
+type EditorLike = {
+  getValue(): string;
+  replaceRange(replacement: string, from: { line: number; ch: number }, to?: { line: number; ch: number }): void;
+};
+
+function offset(text: string, index: number): { line: number; ch: number } {
+  const before = text.slice(0, index);
+  return { line: before.split('\n').length - 1, ch: index - before.lastIndexOf('\n') - 1 };
+}
 
 export class ObsidianVault implements LocalVault {
   applying = false;
@@ -39,18 +50,25 @@ export class ObsidianVault implements LocalVault {
       for (const entry of readdirSync(join(this.root, parent), {withFileTypes: true})) {
         const path = parent ? parent + '/' + entry.name : entry.name;
         if (isExcluded(path, [], this.app.vault.configDir) || (accept && !accept(path))) { protectParents(path); continue; }
-        this.safe(path);
+        // The walk already resolves every component, so the per-component symlink
+        // probe in `safe()` would cost thousands of extra stats per scan.
+        validatePath(path);
+        if (entry.isSymbolicLink()) throw new Error(`不支持符号链接：${path}`);
         if (keys.has(pathKey(path))) throw new Error(`路径大小写冲突：${path}`);
         keys.add(pathKey(path));
         if (keys.size > MAX_FILES) throw new Error('文件和文件夹合计不能超过 10000 项');
         if (entry.isDirectory()) { result.set(path, Buffer.alloc(0)); await walk(path); }
         else if (entry.isFile()) {
-          if (lstatSync(join(this.root, path)).size > MAX_BYTES) throw new Error(`文件超过 5 MiB，覆盖已停止：${path}`);
-          const data = await this.read(path);
-          if (data === null || this.kind(path) !== 'file') throw new Error(`扫描期间文件发生变化：${path}`);
+          const full = join(this.root, path), stat = lstatSync(full);
+          if (stat.size > MAX_BYTES) throw new Error(`文件超过 5 MiB，覆盖已停止：${path}`);
+          // Reading through the vault API costs ~3 ms per file, which turned a
+          // 250-note scan into most of a second. The scan wants the bytes that are
+          // on disk, which is exactly what a plain read gives.
+          let data: Buffer;
+          try { data = readFileSync(full); } catch { throw new Error(`扫描期间文件发生变化：${path}`); }
+          if (data.length !== stat.size) throw new Error(`扫描期间文件发生变化：${path}`);
           total += data.length;
           if (total > 128 * 1024 * 1024) throw new Error('单个笔记库同步内容合计不能超过 128 MiB');
-          if (data.length > MAX_BYTES) throw new Error(`文件超过 5 MiB：${path}`);
           result.set(path, data);
         } else throw new Error(`不支持的文件类型：${path}`);
       }
@@ -76,6 +94,55 @@ export class ObsidianVault implements LocalVault {
     });
   }
   assertClosed(paths: string[]): void { for (const path of paths) this.ensureClosed(path); }
+  /**
+   * An open note with no unsaved text can be updated in place: Obsidian's
+   * process/modify refresh the view, so a remote change appears while the note
+   * is still open. Unsaved editor text still blocks the write, because replacing
+   * the buffer under the cursor would discard what the user typed.
+   */
+  private assertWritable(path: string, disk: Buffer | null): void {
+    const diskText = disk ? disk.toString('utf8').replace(/\r\n/g, '\n') : null;
+    let blocked: string | undefined;
+    this.app.workspace.iterateAllLeaves(leaf => {
+      const view = leaf.view as unknown as {
+        file?: { path: string } | null;
+        editor?: { getValue(): string };
+      };
+      const open = view?.file?.path;
+      if (!open || (open !== path && !open.startsWith(path + '/'))) return;
+      // Attachments and PDFs have no editor buffer, so a write cannot lose input.
+      if (!view.editor) return;
+      if (diskText === null || view.editor.getValue() !== diskText) blocked ??= open;
+    });
+    if (blocked) throw new Error(`文件正在打开且有未保存修改，请保存或关闭后再同步：${blocked}`);
+  }
+  /**
+   * Pushes a remote change into an editor that is showing the old text. Obsidian
+   * does not reload an open note when the file changes underneath it, so a write
+   * alone leaves the user looking at stale content. Only the differing middle of
+   * the document is replaced, which keeps the cursor and undo history intact.
+   */
+  private refreshEditors(path: string, previous: string | null, next: string): void {
+    if (previous === null) return;
+    this.app.workspace.iterateAllLeaves(leaf => {
+      const view = leaf.view as unknown as {
+        file?: { path: string } | null;
+        editor?: EditorLike;
+      };
+      if (view?.file?.path !== path || !view.editor) return;
+      const editor = view.editor;
+      // A buffer that no longer matches the old text was already refreshed by
+      // Obsidian or is being typed into; either way it must not be rewritten.
+      if (editor.getValue() !== previous) return;
+      let start = 0;
+      const shortest = Math.min(previous.length, next.length);
+      while (start < shortest && previous[start] === next[start]) start++;
+      let oldEnd = previous.length, newEnd = next.length;
+      while (oldEnd > start && newEnd > start && previous[oldEnd - 1] === next[newEnd - 1]) { oldEnd--; newEnd--; }
+      if (start === oldEnd && start === newEnd) return;
+      editor.replaceRange(next.slice(start, newEnd), offset(editor.getValue(), start), offset(editor.getValue(), oldEnd));
+    });
+  }
   private async folders(path: string): Promise<void> {
     const parts = path.split('/'); parts.pop(); let current = '';
     for (const part of parts) {
@@ -110,11 +177,15 @@ export class ObsidianVault implements LocalVault {
     else throw new Error(`路径已变化：${path}`);
   }
   async apply(r: ApplyRequest): Promise<void> {
-    this.safe(r.oldPath); this.safe(r.path); this.ensureClosed(r.oldPath); this.ensureClosed(r.path);
+    this.safe(r.oldPath); this.safe(r.path);
     const current = await this.read(r.oldPath), currentKind = this.kind(r.oldPath), kind = r.kind ?? 'file';
     if ((current ? hash(current) : null) !== r.expectedHash || (current && currentKind !== (r.expectedKind ?? 'file'))) throw new Error(`下载期间本地发生变化，请重新预览：${r.oldPath}`);
     const target = r.path === r.oldPath ? current : await this.read(r.path);
     if (r.path !== r.oldPath && target && !(kind === 'directory' && this.kind(r.path) === 'directory')) throw new Error(`移动目标已存在：${r.path}`);
+    // An in-place file update may land in a note that is open for reading.
+    // Renames, type changes and deletions still wait for the editor to close.
+    if (r.path === r.oldPath && kind === 'file' && currentKind === 'file' && r.content !== null) this.assertWritable(r.path, current);
+    else { this.ensureClosed(r.oldPath); this.ensureClosed(r.path); }
     if (current && currentKind === 'file') await this.preserve(current);
     this.applying = true;
     try {
@@ -122,7 +193,7 @@ export class ObsidianVault implements LocalVault {
         if (current) await this.remove(r.oldPath, r.expectedHash!, currentKind);
       } else {
         if (current && r.path === r.oldPath && currentKind !== kind) await this.remove(r.oldPath, r.expectedHash!, currentKind);
-        await this.folders(r.path); this.safe(r.path); this.ensureClosed(r.path);
+        await this.folders(r.path); this.safe(r.path);
         const existing = this.app.vault.getAbstractFileByPath(r.path);
         if (kind === 'directory') {
           if (r.content.length) throw new Error('目录内容无效');
@@ -131,14 +202,13 @@ export class ObsidianVault implements LocalVault {
         } else if (existing instanceof TFile && r.path === r.oldPath && currentKind === 'file') {
           if (existing.extension.toLowerCase() === 'md' && current && Buffer.from(current.toString('utf8')).equals(current) && Buffer.from(r.content.toString('utf8')).equals(r.content)) {
             await this.app.vault.process(existing, text => {
-              this.ensureClosed(r.path);
               if (hash(Buffer.from(text, 'utf8')) !== r.expectedHash) throw new Error('本地内容已变化，停止覆盖');
               return r.content!.toString('utf8');
             });
+            this.refreshEditors(r.path, current!.toString('utf8').replace(/\r\n/g, '\n'), r.content.toString('utf8'));
           } else {
             const latest = Buffer.from(await this.app.vault.readBinary(existing));
             if (hash(latest) !== r.expectedHash) throw new Error('写入前本地内容已变化，停止覆盖');
-            this.ensureClosed(r.path);
             await this.app.vault.modifyBinary(existing, Uint8Array.from(r.content).buffer);
           }
         } else {

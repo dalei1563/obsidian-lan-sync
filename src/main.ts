@@ -30,6 +30,7 @@ export default class LanSyncPlugin extends Plugin {
   private failures = 0;
   private nextAttempt = 0;
   private working = false;
+  private syncAgain = false;
   private localGeneration = 0;
   private cleanGeneration = -1;
   private lastFullScan = 0;
@@ -83,7 +84,7 @@ export default class LanSyncPlugin extends Plugin {
       this.setStatus(this.settings.enabled ? '等待同步' : '本地待检查（自动同步已暂停）');
       if (!this.settings.enabled) return;
       if (this.debounce) window.clearTimeout(this.debounce);
-      this.debounce = window.setTimeout(() => { if (this.settings.enabled) void this.sync(false); }, 600);
+      this.debounce = window.setTimeout(() => { if (this.settings.enabled) void this.sync(false); }, 300);
     };
     this.registerEvent(this.app.vault.on('create', changed));
     this.registerEvent(this.app.vault.on('modify', changed));
@@ -399,7 +400,11 @@ export default class LanSyncPlugin extends Plugin {
     await this.openMainModal(modal);
   }
   async sync(manual: boolean, periodic = false): Promise<void> {
-    if (this.disposed || this.working) return;
+    if (this.disposed) return;
+    // A vault event that lands while a sync is running must not be dropped: the
+    // debounced call would return here and the edit would wait for an unrelated
+    // change. Queue one more pass instead.
+    if (this.working) { if (!manual) this.syncAgain = true; return; }
     if (!this.engine && this.settings.vaultId) {
       try { await this.setup(); } catch (e) { this.setStatus(e instanceof Error ? e.message : '初始化失败'); if (manual) throw e; return; }
     }
@@ -416,7 +421,10 @@ export default class LanSyncPlugin extends Plugin {
       this.failures++; this.nextAttempt = Date.now() + Math.min(60000, 5000 * 2 ** Math.min(this.failures - 1, 4));
       const message = e instanceof Error ? e.message : '同步失败'; this.setStatus(message);
       if (manual) new Notice(message, 8000);
-    } finally { this.working = false; this.startWatch(); }
+    } finally {
+      this.working = false; this.startWatch();
+      if (this.syncAgain && !this.disposed && this.settings.enabled) { this.syncAgain = false; void this.sync(false); }
+    }
   }
   /**
    * Keeps one long poll open against the gateway and applies a change as soon as
@@ -503,7 +511,7 @@ export default class LanSyncPlugin extends Plugin {
       if (entry) new Setting(card).setName('使用本地当前内容').setDesc('提交为新的解决版本；本地缺失表示删除。').addButton(b => b.setButtonText('选择本地').onClick(() => this.confirmResolution(modal, fileId, 'local', '本地当前内容')));
       for (const head of file.heads) new Setting(card).setName(head.deleted ? '远端删除版本' : head.path).setDesc(`${head.id.slice(0, 8)} · ${head.size} 字节`).addButton(b => b.setButtonText('预览 / 选择').onClick(() => void this.action(() => this.previewRevision(modal, fileId, head))));
     }
-    modal.contentEl.createEl('p', { text: '选择版本会保留已提交的历史；被替换的本地内容另存于插件 local-state/snapshots 恢复目录。打开中的笔记会等待关闭后再应用。' });
+    modal.contentEl.createEl('p', { text: '选择版本会保留已提交的历史；被替换的本地内容另存于插件 local-state/snapshots 恢复目录。打开中的笔记会立即接收更新，有未保存修改时会等待保存。' });
     modal.open();
   }
   private confirmResolution(parent: Modal, fileId: string, choice: 'local' | Revision, label: string): void {

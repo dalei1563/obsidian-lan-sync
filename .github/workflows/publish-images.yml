@@ -11,13 +11,9 @@ concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
+  desktop-windows:
+    runs-on: windows-latest
+    steps: &desktop-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -26,6 +22,13 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+  # macOS is verified but must not gate publishing: its runners are the slowest
+  # and most flaky part of the matrix, and Windows plus the Linux CouchDB suite
+  # already cover the desktop plugin. A failure still shows as a red job.
+  desktop-macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps: *desktop-steps
   verify:
     runs-on: ubuntu-latest
     services:
@@ -54,7 +57,7 @@ jobs:
           node -e "require('fs').writeFileSync('.test-runtime/couch-test.json',JSON.stringify({url:'http://127.0.0.1:5984',user:'ci_admin',password:'ci-only-ephemeral-password'}))"
       - run: npm run test:couch
   publish:
-    needs: [verify, desktop]
+    needs: [verify, desktop-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: read

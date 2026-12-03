@@ -66,7 +66,7 @@ test('a lost cloud commit response is retried using the original revision ID', a
   assert.equal(history.length, 2); assert.deepEqual(history[0].revision.parents, [old.id]);
   assert.equal(restarted.engine.state.overwrite, undefined);
 });
-test('idle checks skip rescanning unchanged notes but fully reconcile remote changes', async t => {
+test('idle checks skip rescanning unchanged notes and still apply remote changes', async t => {
   const f = await fixture(t), c = client(f.remoteA, f.store.serverId, f.first.deviceId);
   c.local.set('note.md', 'base'); await c.engine.initialize(); await c.engine.sync();
   let scans = 0; const scan = c.local.scan.bind(c.local); c.local.scan = async () => { scans++; return scan(); };
@@ -74,7 +74,26 @@ test('idle checks skip rescanning unchanged notes but fully reconcile remote cha
   const file = (await f.remoteB.snapshot()).files.find(x => x.heads[0].path === 'note.md')!, content = Buffer.from('remote');
   await f.remoteB.put(content, (await import('../shared/protocol')).hash(content));
   await f.remoteB.commit(revision(f.second.deviceId, content, {fileId: file.fileId, parents: [file.heads[0].id], path: 'note.md'}));
-  await c.engine.sync(true); assert.ok(scans > 0); assert.equal(c.local.text('note.md'), 'remote');
+  // The remote change lands without walking the local tree: this is what keeps an
+  // open note's latency near one round trip instead of one full scan.
+  await c.engine.sync(true); assert.equal(scans, 0); assert.equal(c.local.text('note.md'), 'remote');
+  // A full sync (local events, manual sync) still rescans everything.
+  await c.engine.sync(); assert.ok(scans > 0);
+});
+
+test('an idle sync never discards a local edit Obsidian did not report', async t => {
+  const f = await fixture(t), c = client(f.remoteA, f.store.serverId, f.first.deviceId);
+  c.local.set('note.md', 'base'); await c.engine.initialize(); await c.engine.sync();
+  // Written straight to disk, as an external tool would, so no vault event fires.
+  c.local.set('note.md', 'edited outside Obsidian');
+  const file = (await f.remoteB.snapshot()).files.find(x => x.heads[0].path === 'note.md')!, content = Buffer.from('remote');
+  await f.remoteB.put(content, (await import('../shared/protocol')).hash(content));
+  await f.remoteB.commit(revision(f.second.deviceId, content, {fileId: file.fileId, parents: [file.heads[0].id], path: 'note.md'}));
+  await c.engine.sync(true);
+  // The remote write must not overwrite text the gateway never saw; it surfaces as
+  // an issue and the local bytes stay intact.
+  assert.equal(c.local.text('note.md'), 'edited outside Obsidian');
+  assert.match(Object.values(c.engine.state.issues).join(' '), /Local changed during download|本地发生变化/);
 });
 
 test('a changed remote after preview blocks cloud overwrite without touching local notes', async t => {

@@ -385,15 +385,30 @@ export class Engine {
     if (this.stopped || !this.state.initialized) return;
     if (this.state.overwrite) throw new Error('覆盖尚未完成，请在设置中继续或重新预览');
     await this.remote.ensureProtocol();
+    // An idle check already fetches the change that woke it; pulling again would
+    // only add a round trip before the note can be written.
+    let pulled = false;
     if (idleCheck && !this.state.applying && !this.state.pending.length && !Object.keys(this.state.issues).length && !this.state.deletePlan) {
       const before = JSON.stringify([this.state.epoch, this.state.cursor, this.state.serverExcludedPaths]);
-      await this.pull();
+      await this.pull(); pulled = true;
       if (before === JSON.stringify([this.state.epoch, this.state.cursor, this.state.serverExcludedPaths])) { this.report('已同步'); return; }
     }
     this.report('正在同步…'); this.state.issues = {};
-    await this.recoverApply(); await this.pull(); await this.stage(); await this.flush(); await this.pull(); await this.applyRemote();
+    // `idleCheck` guarantees no local file event has arrived since the last full
+    // scan, so re-reading every file would only add latency: a remote change can
+    // reach the editor without waiting for the local tree to be walked.
+    const scanLocal = !idleCheck;
+    await this.recoverApply();
+    if (!pulled) await this.pull();
+    if (scanLocal) await this.stage();
+    const pendingBefore = this.state.pending.length;
+    await this.flush();
+    // Fetching again is only meaningful after an upload (to read back our own
+    // commits) or when this cycle has not pulled yet.
+    if (pendingBefore || !pulled) await this.pull();
+    await this.applyRemote();
     // A local edit made while uploading is not yet synced, even if the previous revision succeeded.
-    await this.stage();
+    if (scanLocal) await this.stage();
     await this.save(this.state);
     const count = Object.keys(this.state.issues).length;
     const held = this.state.pending.filter(p => this.isExcluded(p.revision.path) || this.isExcluded(this.state.entries[p.revision.fileId]?.path ?? p.revision.path)).length;
