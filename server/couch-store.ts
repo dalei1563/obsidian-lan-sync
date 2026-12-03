@@ -299,15 +299,28 @@ export class CouchStore implements Backend {
     if (epoch !== this.epoch || !validCursor(after)) return;
     const limit = Math.max(0, Math.min(waitMs, 30000));
     if (!limit) return;
-    // CouchDB itself answers immediately when something already follows `after`,
-    // and otherwise holds the response until a change arrives or the timeout
-    // expires — the mechanism Self-hosted LiveSync uses. Deliberately outside
-    // `serial`: a long wait must not block commits queued by this gateway.
+    const deadline = Date.now() + limit;
+    // CouchDB answers immediately when something already follows `after`, and
+    // otherwise holds the response until a change arrives or the timeout expires
+    // — the mechanism Self-hosted LiveSync uses. Deliberately outside `serial`:
+    // a long wait must not block commits queued by this gateway.
     const text = `/_changes?feed=longpoll&since=${encodeURIComponent(after)}&limit=1&timeout=${Math.ceil(limit)}`;
-    // The local abort guard stays above the server timeout so a normal expiry is
-    // not reported as an outage; a real outage surfaces on the next `changes`.
-    try { await this.raw(text, 'GET', undefined, [200], limit + 5000); }
-    catch (e) { if (!(e instanceof SyncError && e.code === 'couch_unavailable')) throw e; }
+    try {
+      // The local abort guard stays above the server timeout so a normal expiry is
+      // not reported as an outage; a real outage surfaces on the next `changes`.
+      const response = await this.raw(text, 'GET', undefined, [200], limit + 5000);
+      const body = await response.json().catch(() => null) as { results?: unknown[] } | null;
+      if (Array.isArray(body?.results) && body.results.length) return;
+    } catch {
+      // Treated like an early return: the caller re-reads changes and reports any
+      // real outage, so this method only has to keep its "park until deadline"
+      // promise instead of turning a failed probe into a busy loop.
+    }
+    // CouchDB can return before the timeout (its sequence index can move without
+    // a document this gateway cares about). Honouring the deadline here keeps one
+    // parked request per device rather than a request per millisecond.
+    const remaining = deadline - Date.now();
+    if (remaining > 0) await new Promise<void>(resolve => { const timer = setTimeout(resolve, remaining); timer.unref?.(); });
   }
   commit(vaultId: string, input: unknown, deviceId: string, expectedHeads?: string[]): Promise<CommitResult> {
     return this.serial(async () => {

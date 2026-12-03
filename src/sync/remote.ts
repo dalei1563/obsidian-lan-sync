@@ -1,6 +1,8 @@
 import { Changes, CommitResult, Cursor, hash, id, MAX_BYTES, PairResult, PROTOCOL, Revision, Snapshot, SyncError, validCursor, validateRevision } from '../../shared/protocol';
 import { normalizeExclusions } from '../../shared/exclusions';
 
+import { VERSION } from '../../shared/version';
+
 export interface HttpResponse { status: number; body: Buffer }
 export type Transport = (url: string, method: string, headers: Record<string, string>, body?: Buffer) => Promise<HttpResponse>;
 export function normalizeServer(value: string, allowHttp = false): string {
@@ -18,6 +20,9 @@ export class Remote {
   async request(path: string, method = 'GET', body?: Buffer, binary = false): Promise<Buffer> {
     const response = await this.transport(this.url + path, method, {
       Authorization: 'Bearer ' + this.token,
+      // Lets the admin console show which plugin build each machine runs, which
+      // is the only way to confirm an automatic update actually landed.
+      'X-Client-Version': VERSION,
       ...(body ? { 'Content-Type': binary ? 'application/octet-stream' : 'application/json' } : {}),
     }, body);
     if (response.status < 200 || response.status >= 300) {

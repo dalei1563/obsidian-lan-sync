@@ -1,5 +1,6 @@
 import { FileSystemAdapter, Modal, Notice, Plugin, requestUrl, requireApiVersion, Setting } from 'obsidian';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { id, PROTOCOL, Revision, SyncError } from '../shared/protocol';
 import { DEFAULT_SETTINGS, LanSettings, LanSettingTab } from './settings';
@@ -40,6 +41,7 @@ export default class LanSyncPlugin extends Plugin {
   private previewDialog?: Modal;
   private storageChecking = false;
   private updateFailureNotified = false;
+  private reloadScheduled = false;
   private readonly workflowDialogs = new Set<Modal>();
   get connecting(): boolean { return this.connectionFlow.busy; }
   get previewing(): boolean { return this.previewFlow.busy; }
@@ -97,7 +99,9 @@ export default class LanSyncPlugin extends Plugin {
       if (!this.settings.enabled || this.watchStarted) return;
       if (Date.now() >= this.nextAttempt) void this.sync(false, true);
     }, 5000));
-    this.registerInterval(window.setInterval(() => { if (this.settings.autoUpdate && this.settings.vaultId) void this.checkUpdatesInBackground(); }, 6 * 60 * 60 * 1000));
+    // Hourly is enough for a LAN gateway and keeps a stale client from sitting
+    // on an old build until the next restart.
+    this.registerInterval(window.setInterval(() => { if (this.settings.autoUpdate && this.settings.vaultId) void this.checkUpdatesInBackground(); }, 60 * 60 * 1000));
     this.registerInterval(window.setInterval(() => { if (this.settings.storageLimitMiB > 0 && this.engine && this.disk && this.local) void this.checkStorage(false).catch(() => this.setStatus('容量检查失败，请打开设置重试')); }, 6 * 60 * 60 * 1000));
     this.registerEvent(this.app.workspace.on('active-leaf-change', changed));
     this.app.workspace.onLayoutReady(() => { void this.action(async () => {
@@ -170,11 +174,67 @@ export default class LanSyncPlugin extends Plugin {
       const adapter = this.app.vault.adapter;
       if (!(adapter instanceof FileSystemAdapter)) throw new Error('自动更新仅支持桌面端');
       const root = join(adapter.getBasePath(), this.app.vault.configDir, 'plugins', this.manifest.id);
-      const result = await updatePlugin(normalizeServer(this.settings.server, this.settings.allowHttp), root, this.manifest.version, this.transport, requireApiVersion);
+      const result = await updatePlugin(normalizeServer(this.settings.server, this.settings.allowHttp), root, this.installedVersion(), this.transport, requireApiVersion);
       this.ensureActive();
-      if (result) new Notice(`插件 ${result} 已下载，重启 Obsidian 后生效。`, 10000);
-      else if (manual) new Notice('插件已经是服务端提供的最新版本。');
+      if (result) {
+        // The files on disk are already the new build; the running instance is
+        // still the old one. Reloading in place means a colleague never has to
+        // know that Obsidian needed a restart — which is the whole point of an
+        // automatic update.
+        new Notice(`插件已更新到 ${result}，正在重新加载…`, 8000);
+        this.scheduleReload();
+      } else if (manual) new Notice('插件已经是服务端提供的最新版本。');
     });
+  }
+  /**
+   * Disables then enables this plugin through Obsidian's plugin manager. That
+   * runs `onunload` (stopping the long poll) and then `onload` on the freshly
+   * installed files, so the update takes effect without restarting Obsidian.
+   * Waits until no sync, preview or dialog is in progress.
+   */
+  /**
+   * The version actually on disk. After an in-place reload Obsidian may still
+   * hold the manifest object it cached before the update, so `this.manifest`
+   * can lag behind the files that are running.
+   */
+  installedVersion(): string {
+    try {
+      const adapter = this.app.vault.adapter;
+      if (adapter instanceof FileSystemAdapter) {
+        const file = join(adapter.getBasePath(), this.app.vault.configDir, 'plugins', this.manifest.id, 'manifest.json');
+        const value = JSON.parse(readFileSync(file, 'utf8'));
+        if (typeof value?.version === 'string') return value.version;
+      }
+    } catch { /* fall back to the manifest Obsidian gave us */ }
+    return this.manifest.version;
+  }
+  private scheduleReload(): void {
+    if (this.reloadScheduled || this.disposed) return;
+    this.reloadScheduled = true;
+    void (async () => {
+      const deadline = Date.now() + 120000;
+      while (!this.disposed && Date.now() < deadline) {
+        const busy = this.working || this.connecting || this.previewing || this.previewDialog || this.workflowDialogs.size > 0;
+        if (!busy) break;
+        await new Promise<void>(resolve => window.setTimeout(resolve, 500));
+      }
+      if (this.disposed) return;
+      await new Promise<void>(resolve => window.setTimeout(resolve, 400));
+      if (this.disposed) return;
+      const manager = (this.app as unknown as {
+        plugins?: { disablePlugin(id: string): Promise<void>; enablePlugin(id: string): Promise<void> };
+      }).plugins;
+      if (!manager?.disablePlugin || !manager.enablePlugin) {
+        new Notice('插件已更新，请重启 Obsidian 后生效。', 10000);
+        return;
+      }
+      try {
+        await manager.disablePlugin(this.manifest.id);
+        await manager.enablePlugin(this.manifest.id);
+      } catch {
+        if (!this.disposed) new Notice('插件已更新，但自动重新加载失败，请重启 Obsidian。', 10000);
+      }
+    })();
   }
   async checkUpdatesInBackground(): Promise<void> {
     try { await this.checkUpdate(false); this.updateFailureNotified = false; }

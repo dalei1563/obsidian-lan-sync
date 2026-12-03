@@ -91,6 +91,13 @@ test('admin manages isolated repositories, invites, change records, exclusions a
   const blocked = { ...revision, id: id(), fileId: id(), path: 'private/note.md' }; assert.throws(() => f.store.commit(a.id, blocked, pair.deviceId), /排除/);
   assert.equal((await f.request(`/admin/api/vaults/${a.id}/exclusions`, 'PUT', { excludedPaths: [42] })).status, 400);
   assert.equal((await f.request('/admin/api/activity?limit=99999')).status, 400);
+  // The plugin reports its build so the console can prove an automatic update
+  // landed; a malformed value must not overwrite the last good one.
+  const versioned = await f.request(`/v1/vaults/${a.id}/state`, 'GET', undefined, { Authorization: 'Bearer ' + pair.token, 'X-Client-Version': '9.9.9' });
+  assert.equal(versioned.status, 200);
+  assert.equal((await f.request('/admin/api/devices')).value.devices.find((d: { id: string }) => d.id === pair.deviceId).clientVersion, '9.9.9');
+  await f.request(`/v1/vaults/${a.id}/state`, 'GET', undefined, { Authorization: 'Bearer ' + pair.token, 'X-Client-Version': 'v9' });
+  assert.equal((await f.request('/admin/api/devices')).value.devices.find((d: { id: string }) => d.id === pair.deviceId).clientVersion, '9.9.9');
   assert.equal((await f.request('/admin/api/devices/' + pair.deviceId + '/revoke', 'POST')).status, 200);
   assert.equal((await f.request(`/v1/vaults/${a.id}/state`, 'GET', undefined, { Authorization: 'Bearer ' + pair.token })).status, 401);
   assert.equal((await f.request('/admin/api/devices/missing-device/revoke', 'POST')).status, 404);

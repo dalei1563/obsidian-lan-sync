@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeServer, Remote } from '../src/sync/remote';
 import { PROTOCOL } from '../shared/protocol';
+import { VERSION } from '../shared/version';
 
 test('server URL requires TLS except loopback or explicitly selected HTTP test mode', () => {
   assert.equal(normalizeServer('http://127.0.0.1:27123'), 'http://127.0.0.1:27123');
@@ -9,6 +10,17 @@ test('server URL requires TLS except loopback or explicitly selected HTTP test m
   assert.throws(() => normalizeServer('http://192.168.1.2:27123'), /HTTPS/);
   assert.equal(normalizeServer('http://192.168.1.2:27123', true), 'http://192.168.1.2:27123');
   for (const url of ['https://user:password@example.com/', 'https://example.com/path', 'https://example.com/?token=secret', 'file:///test', 'https://example.com/#fragment']) assert.throws(() => normalizeServer(url));
+});
+
+test('every request advertises the running plugin version for the admin console', async () => {
+  const seen: Record<string, string>[] = [];
+  const remote = new Remote('http://127.0.0.1', 'vault', 'token', async (_url, _method, headers) => {
+    seen.push(headers);
+    return { status: 200, body: Buffer.from('ok') };
+  });
+  await remote.request('/v1/test');
+  assert.equal(seen[0]['X-Client-Version'], VERSION);
+  assert.equal(seen[0].Authorization, 'Bearer token');
 });
 
 test('long polling is only requested from a server that advertises it', async () => {

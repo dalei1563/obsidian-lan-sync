@@ -43,8 +43,8 @@ export class LanSettingTab extends PluginSettingTab {
         plugin.settings.enabled = enabled; await plugin.saveSettings(); plugin.setStatus(enabled ? '等待同步' : '自动同步已暂停'); if (enabled) await plugin.sync(true);
       }));
       new Setting(containerEl).addButton(b => b.setButtonText('立即同步').setCta().onClick(() => void plugin.action(() => plugin.sync(true)))).addButton(b => b.setButtonText('查看待处理项').onClick(() => void plugin.action(() => plugin.showIssues())));
-      new Setting(containerEl).setName('插件自动更新').setDesc('从已连接的同步服务检查并下载新版，重启 Obsidian 后生效；笔记和连接配置会保留。').addToggle(t => t.setValue(plugin.settings.autoUpdate).onChange(async enabled => { plugin.settings.autoUpdate = enabled; await plugin.saveSettings(); }));
-      new Setting(containerEl).addButton(b => b.setButtonText('检查插件更新').onClick(() => void plugin.action(() => plugin.checkUpdate(true))));
+      new Setting(containerEl).setName('插件自动更新').setDesc('每小时从已连接的同步服务检查新版，下载校验后自动重新加载，不需要重启 Obsidian；笔记和连接配置会保留。').addToggle(t => t.setValue(plugin.settings.autoUpdate).onChange(async enabled => { plugin.settings.autoUpdate = enabled; await plugin.saveSettings(); }));
+      new Setting(containerEl).setName('当前插件版本').setDesc(`本机运行 ${plugin.installedVersion()}。后台「客户端」页会显示每台设备实际上报的版本，可据此确认其他电脑是否已升级。`).addButton(b => b.setButtonText('检查插件更新').onClick(() => void plugin.action(() => plugin.checkUpdate(true))));
     }
     containerEl.createEl('h3', { text: '排除同步' });
     containerEl.createEl('p', { text: '.obsidian、当前配置目录和隐藏目录始终不参与同步。以下规则仅作用于当前本地笔记库，并与后台仓库规则合并。新增排除规则会暂停相关文件的上传、下载和删除；已同步内容会保留。' });

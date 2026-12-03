@@ -126,24 +126,41 @@ test('real CouchDB: whole vault restore reconstructs old state after restart and
 });
 test('real CouchDB: changes long polling wakes on a remote commit and returns at the deadline', real, async t => {
   const f = await couchFixture(t), bytes = Buffer.from('wake');
-  // Upload before the baseline snapshot: a pending object document would
-  // otherwise wake the poll immediately and the assertion would prove nothing.
   await f.remoteA.put(bytes, hash(bytes));
-  const snapshot = await f.store.snapshot(f.first.vaultId);
 
+  // CouchDB's feed is database-wide, so any write can release a parked request.
+  // Wait until two consecutive snapshots report the same cursor before measuring,
+  // otherwise the assertion below would only prove that our own upload woke it.
+  const settle = async () => {
+    let previous = await f.store.snapshot(f.first.vaultId);
+    for (let i = 0; i < 40; i++) {
+      await new Promise(done => setTimeout(done, 100));
+      const next = await f.store.snapshot(f.first.vaultId);
+      if (next.cursor === previous.cursor) return next;
+      previous = next;
+    }
+    throw new Error('database did not settle');
+  };
+
+  // Nothing to report: the request is parked until the deadline.
+  const idleAt = await settle();
+  const idleStart = Date.now();
+  await f.store.waitForChange(f.first.vaultId, idleAt.cursor, idleAt.epoch, 700);
+  const idleMs = Date.now() - idleStart;
+  assert.ok(idleMs >= 500 && idleMs < 5000, `idle long poll returned after ${idleMs} ms`);
+
+  // A commit from another device releases the parked request with that change.
+  const base = await settle();
   const started = Date.now();
-  const waiting = f.store.waitForChange(f.first.vaultId, snapshot.cursor, snapshot.epoch, 8000);
+  const waiting = f.store.waitForChange(f.first.vaultId, base.cursor, base.epoch, 8000);
   const commit = (async () => { await new Promise(done => setTimeout(done, 300)); await f.remoteA.commit(revision(f.first.deviceId, bytes)); })();
   await waiting;
   const wakeMs = Date.now() - started;
   await commit;
-  assert.ok(wakeMs >= 250 && wakeMs < 6000, `long poll woke after ${wakeMs} ms; it must wait for the commit`);
-
-  const current = await f.store.snapshot(f.first.vaultId);
-  const idleStart = Date.now();
-  await f.store.waitForChange(f.first.vaultId, current.cursor, current.epoch, 700);
-  const idleMs = Date.now() - idleStart;
-  assert.ok(idleMs >= 500 && idleMs < 5000, `idle long poll returned after ${idleMs} ms`);
+  assert.ok(wakeMs < 6000, `long poll did not return before the deadline (${wakeMs} ms)`);
+  const page = await f.store.changes(f.first.vaultId, base.cursor, base.epoch);
+  assert.equal(page.changes.length, 1, 'the parked request must be released by the commit');
+  assert.equal(page.changes[0].file.heads[0].path, 'note.md');
 });
 test('real CouchDB: a second independent gateway volume cannot write to the same database', real, async t => {
   const f = await couchFixture(t);

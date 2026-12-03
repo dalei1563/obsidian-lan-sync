@@ -2,7 +2,7 @@ interface VaultSummary {
   id: string; name: string; createdAt: number | null; files: number; directories?: number; deletedFiles: number;
   conflicts: number; revisionCount: number; bytes: number; devices: number; excludedPaths: string[];
 }
-interface DeviceInfo { id: string; vault_id: string; name: string; revoked: number; lastSeenAt?: number | null }
+interface DeviceInfo { id: string; vault_id: string; name: string; revoked: number; lastSeenAt?: number | null; clientVersion?: string | null }
 interface ActivityItem {
   id: string; vaultId: string; vaultName: string; fileId: string; path: string;
   action: 'create' | 'update' | 'rename' | 'delete' | 'resolve'; deviceId: string; deviceName: string;
@@ -559,7 +559,7 @@ class Manager {
   }
   private deviceTable(items: DeviceInfo[]) {
     if (!items.length) return this.empty('还没有连接设备', '选择笔记仓库，生成一条安装命令，然后在对应电脑的笔记库中启用插件。', 'devices');
-    const { wrap, body } = this.table(['设备名称', '所属仓库', '最近活动', '授权状态', '操作']);
+    const { wrap, body } = this.table(['设备名称', '所属仓库', '插件版本', '最近活动', '授权状态', '操作']);
     for (const device of [...items].sort((a, b) => Number(!!a.revoked) - Number(!!b.revoked))) {
       const row = el('tr'), name = el('td'), label = el('div', 'name-cell'), text = el('div'); append(text, el('strong', '', device.name || '未命名设备'), el('div', 'subline mono', device.id.slice(0, 8))); append(label, append(el('span', 'folder-icon'), icon('devices')), text); name.append(label);
       const repo = this.overview!.vaults.find(v => v.id === device.vault_id), recent = device.lastSeenAt ? date(device.lastSeenAt) : '本次启动后暂无记录';
@@ -567,7 +567,9 @@ class Manager {
       if (!device.revoked && repo) action.append(button('安装 / 更新', () => void this.inviteDialog(repo), 'small'));
       if (!device.revoked) action.append(button('撤销授权', () => this.revokeDialog(device), 'small danger'));
       else action.append(el('span', 'muted', '—'));
-      append(row, name, el('td', '', repo?.name ?? device.vault_id.slice(0, 8)), el('td', 'muted', recent), state, action); body.append(row);
+      // An empty cell means the device has not contacted this gateway since it
+      // started (older plugins send no version header until they sync again).
+      append(row, name, el('td', '', repo?.name ?? device.vault_id.slice(0, 8)), el('td', 'muted mono', device.clientVersion ?? '—'), el('td', 'muted', recent), state, action); body.append(row);
     }
     return wrap;
   }

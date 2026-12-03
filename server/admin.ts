@@ -45,7 +45,7 @@ export class AdminController {
   private readonly passwordHash?: Buffer;
   private readonly sessions = new Map<string, Session>();
   private readonly attempts = new Map<string, { count: number; until: number }>();
-  private readonly seen = new Map<string, number>();
+  private readonly seen = new Map<string, { at: number; version: string | null }>();
   private readonly restoring = new Set<string>();
   private readonly assets = new Map<string, { bytes: Buffer; type: string }>();
   private readonly started = Date.now();
@@ -63,7 +63,12 @@ export class AdminController {
       if (path && existsSync(path)) this.assets.set(route, { bytes: readFileSync(path), type });
     }
   }
-  observeDevice(id: string): void { this.seen.set(id, Date.now()); }
+  observeDevice(id: string, version?: string): void {
+    const current = this.seen.get(id);
+    // Keep the last version we actually saw; a request without the header (an
+    // older plugin) must not erase it.
+    this.seen.set(id, { at: Date.now(), version: version ?? current?.version ?? null });
+  }
   isRestoring(vaultId: string): boolean { return this.restoring.has(vaultId); }
   private async vaultRestore(vaultId: string, point: string, fingerprint?: string): Promise<unknown> {
     assertId(point);
@@ -293,5 +298,10 @@ export class AdminController {
       return true;
     }
   }
-  private async devices() { return (await this.store.devices()).map(d => ({ ...d, lastSeenAt: this.seen.get(d.id) ?? null })); }
+  private async devices() {
+    return (await this.store.devices()).map(d => {
+      const seen = this.seen.get(d.id);
+      return { ...d, lastSeenAt: seen?.at ?? null, clientVersion: seen?.version ?? null };
+    });
+  }
 }

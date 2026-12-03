@@ -33,8 +33,6 @@ export function checkRate(limits: Map<string, {count: number; until: number}>, k
   return bucket.count <= (key.endsWith(':pair') ? 10 : 1200);
 }
 const ipPattern = /^(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9a-fA-F:.]{2,45})$/;
-/** A timer that never keeps the process alive on its own. */
-const idle = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, Math.max(0, ms)).unref(); });
 /** `::ffff:127.0.0.1` and `127.0.0.1` must compare as the same peer. */
 const normalizeAddress = (value: string) => value.toLowerCase().replace(/^::ffff:/, '');
 export type TrustProxy = false | true | string[];
@@ -107,7 +105,8 @@ export function makeServer(store: Backend, tls?: ServerOptions, distribution?: D
         return json(res, 201, await store.pair(data.code.replace(/\s|-/g, ''), data.deviceName, data.requestId));
       }
       const auth = await store.authenticate((req.headers.authorization ?? '').replace(/^Bearer /, ''));
-      admin.observeDevice(auth.deviceId);
+      const clientVersion = req.headers['x-client-version'];
+      admin.observeDevice(auth.deviceId, typeof clientVersion === 'string' && /^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/.test(clientVersion) ? clientVersion : undefined);
       const match = /^\/v1\/vaults\/([a-zA-Z0-9_-]+)\/(state|changes|commits|reconcile|objects|history|check)(?:\/([a-zA-Z0-9_-]+))?$/.exec(url.pathname);
       if (!match) throw new SyncError('not_found', '接口不存在', 404);
       const [, vaultId, action, target] = match; assertId(vaultId);
@@ -124,13 +123,9 @@ export function makeServer(store: Backend, tls?: ServerOptions, distribution?: D
           while (!page.changes.length && !page.more && !res.destroyed) {
             const remaining = deadline - Date.now();
             if (remaining <= 0) break;
-            const started = Date.now();
             await store.waitForChange(vaultId, page.cursor, epoch, remaining);
             if (res.destroyed) return;
             page = await store.changes(vaultId, page.cursor, epoch);
-            // A wake caused by a document that does not belong to this vault (the
-            // CouchDB changes feed is database-wide) must not become a busy loop.
-            if (!page.changes.length && !page.more && Date.now() - started < 50 && deadline > Date.now()) await idle(Math.min(100, deadline - Date.now()));
           }
         }
         return json(res, 200, page);
