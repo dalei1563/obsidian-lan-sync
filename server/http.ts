@@ -123,7 +123,9 @@ export function makeServer(store: Backend, tls?: ServerOptions, distribution?: D
           while (!page.changes.length && !page.more && !res.destroyed) {
             const remaining = deadline - Date.now();
             if (remaining <= 0) break;
-            await store.waitForChange(vaultId, page.cursor, epoch, remaining);
+            // A timeout means nothing happened for this vault. Answer with the page
+            // already in hand instead of asking the database again.
+            if (!await store.waitForChange(vaultId, page.cursor, epoch, remaining)) continue;
             if (res.destroyed) return;
             page = await store.changes(vaultId, page.cursor, epoch);
           }

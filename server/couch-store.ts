@@ -295,10 +295,10 @@ export class CouchStore implements Backend {
       return { serverId: this.serverId, epoch: this.epoch, cursor: page.last_seq, more: page.pending > 0, changes, excludedPaths: await this.exclusions(vaultId) };
     });
   }
-  async waitForChange(_vaultId: string, after: Cursor, epoch: string, waitMs: number): Promise<void> {
-    if (epoch !== this.epoch || !validCursor(after)) return;
+  async waitForChange(_vaultId: string, after: Cursor, epoch: string, waitMs: number): Promise<boolean> {
+    if (epoch !== this.epoch || !validCursor(after)) return true;
     const limit = Math.max(0, Math.min(waitMs, 30000));
-    if (!limit) return;
+    if (!limit) return false;
     const deadline = Date.now() + limit;
     // CouchDB answers immediately when something already follows `after`, and
     // otherwise holds the response until a change arrives or the timeout expires
@@ -310,7 +310,7 @@ export class CouchStore implements Backend {
       // not reported as an outage; a real outage surfaces on the next `changes`.
       const response = await this.raw(text, 'GET', undefined, [200], limit + 5000);
       const body = await response.json().catch(() => null) as { results?: unknown[] } | null;
-      if (Array.isArray(body?.results) && body.results.length) return;
+      if (Array.isArray(body?.results) && body.results.length) return true;
     } catch {
       // Treated like an early return: the caller re-reads changes and reports any
       // real outage, so this method only has to keep its "park until deadline"
@@ -321,6 +321,7 @@ export class CouchStore implements Backend {
     // parked request per device rather than a request per millisecond.
     const remaining = deadline - Date.now();
     if (remaining > 0) await new Promise<void>(resolve => { const timer = setTimeout(resolve, remaining); timer.unref?.(); });
+    return false;
   }
   commit(vaultId: string, input: unknown, deviceId: string, expectedHeads?: string[]): Promise<CommitResult> {
     return this.serial(async () => {

@@ -423,7 +423,10 @@ export default class LanSyncPlugin extends Plugin {
       if (manual) new Notice(message, 8000);
     } finally {
       this.working = false; this.startWatch();
-      if (this.syncAgain && !this.disposed && this.settings.enabled) { this.syncAgain = false; void this.sync(false); }
+      // The usual reason for a queued pass is the long poll waking on our own
+      // commit, which needs no local rescan: mark it periodic so `idle` can skip
+      // the scan unless a real local edit arrived meanwhile.
+      if (this.syncAgain && !this.disposed && this.settings.enabled) { this.syncAgain = false; void this.sync(false, true); }
     }
   }
   /**

@@ -16,6 +16,11 @@ services:
       timeout: 5s
       retries: 30
     security_opt: ["no-new-privileges:true"]
+    # docker.json-file does not rotate unless told to; a runaway log would fill the
+    # data disk long before anyone notices.
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
   sync:
     build: .
     restart: unless-stopped

@@ -26,7 +26,9 @@ export interface Backend {
    * deliberately separate from `changes` so a long wait never holds a storage
    * transaction or the CouchDB serial queue that commits need.
    */
-  waitForChange(vaultId: string, after: Cursor, epoch: string, waitMs: number): Awaitable<void>;
+  /** Resolves when something may have changed for this vault. Returns false when
+   * the wait simply expired, so the caller can answer without re-reading. */
+  waitForChange(vaultId: string, after: Cursor, epoch: string, waitMs: number): Awaitable<boolean>;
   commit(vaultId: string, input: unknown, deviceId: string, expectedHeads?: string[]): Awaitable<CommitResult>;
   known(vaultId: string, ids: unknown): Awaitable<string[]>;
   history(vaultId: string, fileId: string, before?: Cursor): Awaitable<{ seq: Cursor; revision: Revision; createdAt?: number | null }[]>;

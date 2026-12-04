@@ -214,26 +214,29 @@ export class Store implements Backend {
     const listeners = [...set]; set.clear(); this.waiters.delete(vaultId);
     for (const listener of listeners) listener();
   }
-  waitForChange(vaultId: string, afterInput: Cursor, epoch: string, waitMs: number): Promise<void> {
+  waitForChange(vaultId: string, afterInput: Cursor, epoch: string, waitMs: number): Promise<boolean> {
     const after = Number(afterInput);
-    if (!Number.isSafeInteger(after) || after < 0 || epoch !== this.epoch) return Promise.resolve();
+    if (!Number.isSafeInteger(after) || after < 0 || epoch !== this.epoch) return Promise.resolve(true);
     const max = Number((this.db.prepare('SELECT COALESCE(MAX(seq),0) n FROM changes WHERE vault_id=?').get(vaultId) as Row).n);
-    if (after < max) return Promise.resolve();
+    if (after < max) return Promise.resolve(true);
     const limit = Math.max(0, Math.min(waitMs, 30000));
-    return new Promise<void>(resolve => {
+    return new Promise<boolean>(resolve => {
       let set = this.waiters.get(vaultId);
       if (!set) this.waiters.set(vaultId, set = new Set());
       let done = false;
-      const finish = () => {
+      const finish = (woke: boolean) => {
         if (done) return; done = true;
         clearTimeout(timer);
         const current = this.waiters.get(vaultId);
-        if (current) { current.delete(finish); if (!current.size) this.waiters.delete(vaultId); }
-        resolve();
+        if (current) { current.delete(listener); if (!current.size) this.waiters.delete(vaultId); }
+        resolve(woke);
       };
-      const timer = setTimeout(finish, limit);
+      // Only a real wake means "look again"; the timer expiring means "nothing for
+      // this vault, answer with what you already have".
+      const listener = () => finish(true);
+      const timer = setTimeout(() => finish(false), limit);
       timer.unref?.();
-      set!.add(finish);
+      set!.add(listener);
     });
   }
   commit(vaultId: string, input: unknown, deviceId: string, expectedHeads?: string[]): CommitResult {

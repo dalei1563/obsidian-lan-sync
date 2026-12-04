@@ -125,6 +125,23 @@ test('changes long polling holds the request and returns as soon as a device com
   assert.equal(body.changes[0].file.heads[0].path, 'note.md');
   assert.ok(Date.now() - started < 4000, 'commit should wake the long poll well before the wait expires');
 });
+test('an idle long poll answers from the page it already has instead of re-reading changes', async t => {
+  const f = await fixture(t);
+  const snapshot = f.store.snapshot(f.first.vaultId);
+  let reads = 0; const changes = f.store.changes.bind(f.store);
+  f.store.changes = ((...args: Parameters<typeof changes>) => { reads++; return changes(...args); }) as typeof f.store.changes;
+
+  const started = Date.now();
+  const response = await transport(`${f.url}/v1/vaults/${f.first.vaultId}/changes?after=${snapshot.cursor}&epoch=${encodeURIComponent(snapshot.epoch)}&wait=1`, 'GET', { Authorization: 'Bearer ' + f.first.token });
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(response.body.toString('utf8')).changes, []);
+  assert.ok(Date.now() - started >= 900);
+  // One read before parking, none after the wait expires: an idle device costs a
+  // single change query per cycle instead of a second one that can only be empty.
+  assert.equal(reads, 1);
+  // The waiter reports the timeout rather than pretending something changed.
+  assert.equal(await f.store.waitForChange(f.first.vaultId, snapshot.cursor, snapshot.epoch, 30), false);
+});
 test('changes wait parameter is bounded and ignores malformed values', () => {
   assert.equal(parseChangesWait(null), 0);
   assert.equal(parseChangesWait(''), 0);
