@@ -81,6 +81,66 @@ test('idle checks skip rescanning unchanged notes and still apply remote changes
   await c.engine.sync(); assert.ok(scans > 0);
 });
 
+test('a tombstone whose path was reused by another identity never queues an upload', async t => {
+  const f = await fixture(t), c = client(f.remoteA, f.store.serverId, f.first.deviceId);
+  c.local.set('note.md', 'first'); await c.engine.initialize(); await c.engine.sync();
+  const live = Object.values(c.engine.state.entries)[0];
+
+  // Same path, second identity: what a delete + recreate on another device leaves
+  // behind while the replacement has not been pulled yet.
+  const staleId = '11111111-1111-4111-8111-111111111111';
+  c.engine.state.entries[staleId] = {
+    fileId: staleId, path: 'note.md', basePath: 'note.md', baseRevision: null, baseHash: null,
+    baseKind: 'file', baseDeleted: true, materialized: true,
+  };
+  // And the older version queued the upload this situation produces.
+  c.engine.state.pending.push({
+    revision: { id: '22222222-2222-4222-8222-222222222222', fileId: staleId, parents: [], path: 'note.md',
+      deleted: false, hash: hash(Buffer.from('first')), size: 5, clientId: f.first.deviceId },
+    content: Buffer.from('first').toString('base64'),
+  });
+
+  c.local.set('note.md', 'first'); // identical bytes to the live identity
+  await c.engine.sync();
+
+  assert.equal(c.engine.state.pending.length, 0);
+  assert.deepEqual(Object.values(c.engine.state.issues), []);
+  assert.equal(c.engine.state.entries[live.fileId].baseDeleted, false);
+  assert.equal(c.local.text('note.md'), 'first');
+  const snapshot = await f.remoteA.snapshot();
+  assert.equal(snapshot.files.filter(x => x.heads.some(h => h.path === 'note.md' && !h.deleted)).length, 1);
+});
+
+test('a queued upload for a tombstone is dropped once the file is gone from disk', async t => {
+  const f = await fixture(t), c = client(f.remoteA, f.store.serverId, f.first.deviceId);
+  c.local.set('note.md', 'first'); await c.engine.initialize(); await c.engine.sync();
+  const live = Object.values(c.engine.state.entries)[0];
+
+  // Another device deletes the note; after syncing, the only identity left here is
+  // a tombstone and the file is gone from disk.
+  const snapshot = await f.remoteB.snapshot();
+  const head = snapshot.files.find(x => x.fileId === live.fileId)!.heads[0];
+  await f.remoteB.commit(revision(f.second.deviceId, null, { fileId: live.fileId, parents: [head.id], path: 'note.md' }));
+  await c.engine.sync();
+  assert.equal(c.engine.state.entries[live.fileId].baseDeleted, true);
+  assert.equal(c.local.text('note.md'), undefined);
+
+  // A stale upload queued by an older version must not resurrect the note.
+  const deletion = c.engine.state.entries[live.fileId].baseRevision!;
+  c.engine.state.pending.push({
+    revision: { id: '33333333-3333-4333-8333-333333333333', fileId: live.fileId, parents: [deletion],
+      path: 'note.md', deleted: false, hash: hash(Buffer.from('first')), size: 5, clientId: f.first.deviceId },
+    content: Buffer.from('first').toString('base64'),
+  });
+
+  await c.engine.sync();
+  assert.equal(c.engine.state.pending.length, 0);
+  assert.deepEqual(Object.values(c.engine.state.issues), []);
+  assert.equal(c.local.text('note.md'), undefined);
+  const after = await f.remoteA.snapshot();
+  assert.equal(after.files.find(x => x.fileId === live.fileId)!.heads[0].id, deletion);
+});
+
 test('an idle sync never discards a local edit Obsidian did not report', async t => {
   const f = await fixture(t), c = client(f.remoteA, f.store.serverId, f.first.deviceId);
   c.local.set('note.md', 'base'); await c.engine.initialize(); await c.engine.sync();

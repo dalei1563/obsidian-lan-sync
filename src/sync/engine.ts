@@ -267,6 +267,21 @@ export class Engine {
     this.rememberAbsentDeletions(files, Object.values(this.state.remote), this.state.entries);
     const tracked = new Set(Object.values(this.state.entries).map(e => pathKey(e.path)));
     for (const [path, data] of files) if (!tracked.has(pathKey(path))) this.bindUntracked(path, data);
+    // A queued resurrection of a tombstone can never commit once the path belongs
+    // to a different identity, so earlier versions of the staging rule left a
+    // permanent pending item. Drop those as they are found. The same applies when
+    // the file is gone from disk: the user deleted it after the upload was queued,
+    // and re-uploading the stored bytes would undo that deletion forever.
+    const owners = new Map<string, string[]>();
+    for (const e of Object.values(this.state.entries)) if (!e.baseDeleted) {
+      const key = pathKey(e.path); owners.set(key, [...(owners.get(key) ?? []), e.fileId]);
+    }
+    this.state.pending = this.state.pending.filter(p => {
+      const e = this.state.entries[p.revision.fileId];
+      if (p.revision.deleted || !e?.baseDeleted) return true;
+      if (!files.has(e.path)) return false;
+      return !(owners.get(pathKey(e.path)) ?? []).some(owner => owner !== e.fileId);
+    });
     const deletions: Pending[] = [];
     for (const e of Object.values(this.state.entries)) {
       if (this.isExcluded(e.path)) continue;
@@ -274,6 +289,10 @@ export class Engine {
       // Its old tombstone must not re-upload the replacement's bytes.
       if (e.baseDeleted && e.baseKind === 'directory' && this.hasRemoteChildren(e.path)) continue;
       if (e.baseDeleted && Object.values(this.state.remote).some(f => f.fileId !== e.fileId && f.heads.some(h => !h.deleted && pathKey(h.path) === pathKey(e.path)))) continue;
+      // The replacement may also exist only locally, if the remote copy has not
+      // been pulled yet. Resurrecting this tombstone would then upload another
+      // file's bytes under an old identity, which the server rejects forever.
+      if (e.baseDeleted && Object.values(this.state.entries).some(o => o !== e && !o.baseDeleted && pathKey(o.path) === pathKey(e.path))) continue;
       if (e.blocked && !e.materialized && !files.has(e.path)) delete e.blocked;
       if (e.blocked) { this.state.issues[e.fileId] = e.blocked; continue; }
       if (this.state.pending.some(p => p.revision.fileId === e.fileId)) continue;
