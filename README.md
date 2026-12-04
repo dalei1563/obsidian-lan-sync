@@ -97,7 +97,7 @@ docker compose exec -T sync node dist/server/cli.cjs invite
 
 ## 验证结果
 
-2026-12-04 对 0.6.12 工作副本的检查：
+2026-12-04 对 0.6.13 工作副本的检查：
 
 - **Windows 本机**（Node.js 24.15.0）：`npm run build` 通过；`npm test` 共 **181 项，163 通过、0 失败、18 跳过**。18 项跳过中 16 项是需要真实 CouchDB 的集成用例，1 项是 Windows 无法创建符号链接（`EPERM`），1 项为需要 Linux 安装脚本的用例。
 - **火影（Ubuntu）+ 独立 CouchDB 3.5.3**：在隔离的 Docker `node:24.15.0` 容器中运行全套测试，共 **181 项，175 通过、0 失败、6 跳过**（6 项为 Windows 专属）。其中 9 项“real CouchDB”同步用例与 7 项 CouchDB 仓库管理／目录树用例全部实际执行并通过，包含新增的长轮询唤醒与超时用例。
@@ -105,7 +105,7 @@ docker compose exec -T sync node dist/server/cli.cjs invite
 - **Windows 本机真实 Obsidian 1.15.1 GUI**（隔离 Vault 和独立用户目录）：完成首次同步预览与确认；本地完整文件树（Markdown、PNG 附件、嵌套目录、空目录、BOM + CRLF）上传后远端逐字节一致；第二台“设备”通过协议提交的新文件和删除被正确拉取；重启 Obsidian 后状态恢复为“已同步”；两端并发编辑被识别为“1 项需处理”，在界面选择本地版本后生成双父修订，历史保留全部版本。
 - **Windows 双机实时性**（`MagicBook-Tian` + `LAPTOP-ELIL4P2G`，Tailscale 上的火影网关）：笔记在两台机器的编辑器中都保持打开时，A 机写盘到 B 机编辑器显示约 0.8 秒（5 轮中位数），另一设备提交到本机编辑器约 0.21–0.25 秒（各 5 轮）；全程未关闭标签页、未重启 Obsidian。编辑器中有未保存草稿时远端提交被拦下，磁盘与草稿都保持原样。
 
-上述结果为 0.6.12 的当前记录，替换此前 0.5.0 的 129 项统计。macOS Obsidian GUI、实际 Rocky Linux/1Panel、跨机 HTTPS、长期运行、强杀恢复及生产跨版本升级仍未验收。
+上述结果为 0.6.13 的当前记录，替换此前 0.5.0 的 129 项统计。macOS Obsidian GUI、实际 Rocky Linux/1Panel、跨机 HTTPS、长期运行、强杀恢复及生产跨版本升级仍未验收。
 
 详见[设计](docs/COUCHDB_DESIGN.md)、[部署与运维](docs/SERVER_QUICKSTART.md)、[测试记录](docs/COUCHDB_TEST_REPORT.md)。
 
