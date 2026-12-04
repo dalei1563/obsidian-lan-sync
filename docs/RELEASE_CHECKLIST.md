@@ -62,4 +62,5 @@
   - 2026-12-04：`lan-note-sync:0.6.10` 部署到火影，`/v1/health` = `{"ok":true,"protocol":3,"backend":"couchdb","longPoll":10}`；`/install/files/{manifest.json,main.js,styles.css}` 与本地构建逐字节一致。
   - 2026-12-04：`lan-note-sync:0.6.11` 部署到火影，长轮询与安装包同样验证；CouchDB 镜像改用 `[log] level = warning` 后空闲日志增长为 0，空闲请求从 7590 次/小时降到 5430 次/小时。
   - CI 中 macOS job 改为 `continue-on-error: true`，`publish` 只依赖 `verify` 与 `desktop-windows`：macOS 失败仍显示为红，但不再阻塞镜像发布；Windows 与 Linux CouchDB 已覆盖桌面插件行为。
-- [ ] 发布前更新 `deployment/bootstrap-images.sh` 的 `source_ref` 与两份模板 SHA-256，使其指向本次发布提交。
+- [x] 发布前更新 `deployment/bootstrap-images.sh` 的 `source_ref` 与两份模板 SHA-256，使其指向本次发布提交。
+  - 2026-12-04：此前一处遗漏——`source_ref` 仍停在 0.6.5 的 `8b237e4`，新机器跑一行安装命令会拿到没有日志上限、且默认 `--version 0.6.5` 的旧模板。现已指向 `86e9345`，模板 SHA-256 同步更新；`setup-images.sh` 默认版本为 `0.6.13`。
